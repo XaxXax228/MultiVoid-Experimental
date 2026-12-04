@@ -20,10 +20,13 @@
 #include "coop/config/config_registry.h"
 #include "coop/net/session.h"
 #include "ue_wrap/core/log.h"
+#include "ue_wrap/core/reflection_props.h"
 #include "ue_wrap/core/script_gate.h"
 #include "ue_wrap/facts/function_row.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -125,11 +128,21 @@ UE_FACT_FN(kRowTreeClock, "spawn_authority", L"prop_xmastree_C", L"ReceiveTick",
 UE_FACT_FN(kRowTreeGifts, "spawn_authority", L"prop_xmastree_C", L"spawnGifts", Declared);
 UE_FACT_FN(kRowTreeWake, "spawn_authority", L"prop_xmastree_C", L"woken", Declared);
 UE_FACT_FN(kRowTreeKrampus, "spawn_authority", L"prop_xmastree_C", L"spawnKrampus", Declared);
+UE_FACT_FN(kRowErieToy, "spawn_authority", L"prop_eriePlush_C", L"ExecuteUbergraph_prop_eriePlush", Declared);
+UE_FACT_FN(kRowErieChop, "spawn_authority", L"erieChop_C", L"ExecuteUbergraph_erieChop", Declared);
 
-// One row: the facts row a client must not run, and the tag its refusal log carries.
+// The toy's transformation and its latent resumes eventually spawn the character, award
+// liveErie and consume the toy. The chop's BeginPlay starts the event and its late
+// continuation spawns the two halves.
+constexpr std::int32_t kErieToyEntries[] = {6365, 2343, 2432, 2547, 4695, 3723};
+constexpr std::int32_t kErieChopEntries[] = {1395, 459};
+
+// An empty entry list refuses the entire function. Otherwise only the listed graph entries are refused.
 struct Row {
     const ue_wrap::facts::Function* row;
     const char* tag;
+    const std::int32_t* entries = nullptr;
+    std::size_t entryCount = 0;
 };
 constexpr Row kRows[] = {
     // The tree's tick only tracks the hour and awards gifts when sleeping through
@@ -275,6 +288,8 @@ constexpr Row kRows[] = {
     {&kRowSpawnBushTickerBushSpawning,    "bushSpawning.spawnBush"},
     {&kRowSphereHitMushroomSpore,         "mushroomSpore.SphereHit"},
     {&kRowTrySpawnHerbOutsideChurch,      "outsideChurch.trySpawnHerb"},
+    {&kRowErieToy,                        "eriePlush.transform", kErieToyEntries, std::size(kErieToyEntries)},
+    {&kRowErieChop,                       "erieChop.spawn", kErieChopEntries, std::size(kErieChopEntries)},
 };
 constexpr int kRowCount = static_cast<int>(std::size(kRows));
 constexpr int kTagBase = 0x53410000;   // 'SA', then the row
@@ -287,6 +302,15 @@ SG::Verdict OnRowPre(const SG::Call& call) {
     if (!IsActiveClientSession()) return SG::Verdict::Run;
     const int row = call.tag - kTagBase;
     if (row < 0 || row >= kRowCount) return SG::Verdict::Run;
+    if (const Row& watch = kRows[row]; watch.entries) {
+        static ue_wrap::reflection::ParamOffset entryParam{L"EntryPoint"};
+        const std::int32_t offset = entryParam.Of(call.function);
+        if (offset < 0 || !call.locals) return SG::Verdict::Run;
+        std::int32_t entry = 0;
+        std::memcpy(&entry, call.locals + offset, sizeof(entry));
+        const auto* end = watch.entries + watch.entryCount;
+        if (std::find(watch.entries, end, entry) == end) return SG::Verdict::Run;
+    }
     const std::uint64_t n = ++g_refused[row];
     if ((n & (n - 1)) == 0)
         UE_LOGI("spawn_authority[%s]: client-refuse %p (call #%llu)", kRows[row].tag, call.object,

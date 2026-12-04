@@ -62,12 +62,22 @@ struct Form {
     std::string happened, expected, contact;
 };
 inline constexpr size_t kHappenedMinChars = 20, kFieldMaxBytes = 4000, kContactMaxBytes = 128;
+inline constexpr size_t kIssueTitleMaxBytes = 160;
 
 // nullptr = the form is fine; else the sentence the pane shows.
 const char* ValidateForm(const Form& f);
 
 // The report.txt body.
 std::string ReportText(const Form& f);
+
+struct IssueDraft {
+    std::string url;
+    std::string body;
+    bool bodyInUrl;
+};
+
+const char* ValidateIssueTitle(std::string_view title);
+IssueDraft BuildIssueDraft(std::string_view title, const Form& form, std::string_view version);
 
 // line 2 of a log, a trailing '\r' removed, is what this build writes there
 // (ue_wrap::log::kLogFormatLine): the marks in an older log cannot be trusted.

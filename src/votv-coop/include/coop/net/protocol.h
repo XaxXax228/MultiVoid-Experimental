@@ -31,7 +31,7 @@ inline constexpr uint32_t kMagic = 0x564D5450u;
 // This file is past the 1500-line hard cap and stays there: it is the single-feature exception the
 // rule names. One wire format, whose enum, payload structs and static_asserts are read together;
 // splitting it would put a kind's number in one file and its bytes in another.
-inline constexpr uint16_t kProtocolVersion = 60316;
+inline constexpr uint16_t kProtocolVersion = 60317;
 
 // Default LAN port (overridable via multivoid.ini "net.port=").
 inline constexpr uint16_t kDefaultPort = 47621;
@@ -1468,6 +1468,7 @@ enum class ReliableKind : uint16_t {
     EriePlushState = 291,       // host stationery state for the keyed plush
     DrawingImage = 292,        // guest edit or host revision of a keyed render target
     DrawingPaper = 293,        // guest conversion request or host acknowledgement
+    Microwave = 294,           // guest preset/start or host appliance state keyed by the parent prop
     DeskPanelsIntent = 278,    // rear plate tool endpoint and detach request
     DeskPanelsState = 279,     // host rear plate snapshot and targeted pickup
     StoryForceObjects = 277,    // host's ordered forced-signal queue

@@ -169,6 +169,8 @@ constexpr const wchar_t* kGamemodeOutputs[] = {L"geomOcta_C", L"eg_C", L"ufo_bal
 constexpr const wchar_t* kLockerOutputs[] = {L"lockerguy_C", nullptr};
 constexpr const wchar_t* kFunguyOutputs[] = {L"dirthole_C", nullptr};
 constexpr const wchar_t* kRakeOutputs[] = {ue_wrap::broom::kFurrowClass, nullptr};
+constexpr const wchar_t* kLivingErieOutputs[] = {
+    P::name::NpcClass_LivingErie, P::name::NpcClass_LivingErieGood, P::name::NpcClass_LivingErieEvil, nullptr};
 constexpr ExSpawnSource kExSpawnSources[] = {
     {P::name::NpcClass_Funguy, kFunguyOutputs},
     {L"prop_rake_C", kRakeOutputs},
@@ -188,6 +190,20 @@ constexpr ExSpawnSource kExSpawnSources[] = {
     {L"trigger_eventer_C",       kEventerOutputs},  // the scheduler's dispatcher
     {L"mainGamemode_C",          kGamemodeOutputs}, // the night roll's Octa or egg, and the spawn menu's Octa
     {L"prop_xmastree_C",         kHolidayTreeOutputs},
+    // The toy's cheese transformation, the chop's two halves, and returns from the
+    // character's native mood, clipping, drag and held forms can all create a living Erie.
+    {L"prop_eriePlush_C",            kLivingErieOutputs},
+    {L"prop_eriePlush_superEater_C", kLivingErieOutputs},
+    {L"erieChop_C",                 kLivingErieOutputs},
+    {P::name::NpcClass_LivingErie,      kLivingErieOutputs},
+    {P::name::NpcClass_LivingErieGood,  kLivingErieOutputs},
+    {P::name::NpcClass_LivingErieEvil,  kLivingErieOutputs},
+    {L"erieDrag_C",                kLivingErieOutputs},
+    {L"erieDrag_good_C",           kLivingErieOutputs},
+    {L"erieDrag_evil_C",           kLivingErieOutputs},
+    {L"prop_erieHold_C",           kLivingErieOutputs},
+    {L"prop_erieHold_good_C",      kLivingErieOutputs},
+    {L"prop_erieHold_evil_C",      kLivingErieOutputs},
     {L"grayEventController_C",   nullptr},          // graysforest: spawn() mints the grayTest_C pack
     {L"superEgger_C",            nullptr},          // eggvasion: spwn() mints the eg_C children
     {L"tentacleBallsFollower_C", nullptr},          // tentacleBalls: runTrigger() mints the pack

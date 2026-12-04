@@ -103,6 +103,9 @@ inline constexpr const wchar_t* NpcClass_GeomOcta     = L"geomOcta_C";
 inline constexpr const wchar_t* NpcClass_Deer         = L"deer_C";
 inline constexpr const wchar_t* NpcClass_WalkingTree  = L"walkingTree_C";
 inline constexpr const wchar_t* NpcClass_Tomtenisse   = L"tomtenisse_C";
+inline constexpr const wchar_t* NpcClass_LivingErie = L"eriePlushLive_C";
+inline constexpr const wchar_t* NpcClass_LivingErieGood = L"eriePlushLive_good_C";
+inline constexpr const wchar_t* NpcClass_LivingErieEvil = L"eriePlushLive_evil_C";
 
 // The allowlist array: resolved once at install through R::FindClass and cached. The classes load
 // on the first gameplay-level transition, not at the menu, so the install retries until every
@@ -139,6 +142,7 @@ inline constexpr const wchar_t* kNpcAllowlist[] = {
     NpcClass_Deer,
     NpcClass_WalkingTree,
     NpcClass_Tomtenisse,
+    NpcClass_LivingErie,        // both mood variants derive from the same roaming character
 };
 inline constexpr size_t kNpcAllowlistSize = sizeof(kNpcAllowlist) / sizeof(kNpcAllowlist[0]);
 

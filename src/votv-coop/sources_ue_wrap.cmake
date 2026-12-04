@@ -91,6 +91,7 @@ set(VOTVCOOP_SOURCES_UE_WRAP_2
     src/ue_wrap/devices/lightswitch.cpp
     src/ue_wrap/devices/garage.cpp
     src/ue_wrap/devices/appliance.cpp
+    src/ue_wrap/devices/microwave.cpp
     src/ue_wrap/devices/coffee.cpp
     src/ue_wrap/devices/battery_charger.cpp
     src/ue_wrap/devices/cremator.cpp

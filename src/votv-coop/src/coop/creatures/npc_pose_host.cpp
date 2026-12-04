@@ -28,8 +28,10 @@
 #include "ue_wrap/actors/fossilhound.h"  // ReadBodyYaw -- the hound's body hangs on its SpringArm's end
 #include "ue_wrap/actors/kerfur.h"  // HasSaveKey (savePersisted flag) + ReadKerfurState (mirror fidelity)
 #include "ue_wrap/core/log.h"
+#include "ue_wrap/core/object_index.h"
 #include "ue_wrap/actors/puppet.h"
 #include "ue_wrap/core/reflection.h"
+#include "ue_wrap/core/sdk_profile_names.h"
 #include "ue_wrap/core/types.h"  // NormalizeAxis
 
 #include <cmath>
@@ -59,6 +61,7 @@ void QueueConnectBroadcastForSlot(int peerSlot) {
 
     std::vector<coop::element::Npc*> elems;  // connect edge (cold) -- a per-call vector is fine
     NpcMirrors().Snapshot(elems);
+    void* erieClass = ue_wrap::object_index::ClassByName(ue_wrap::profile::name::NpcClass_LivingErie);
     int sent = 0, unbound = 0, unread = 0;
     for (coop::element::Npc* el : elems) {
         if (!el) continue;
@@ -88,13 +91,11 @@ void QueueConnectBroadcastForSlot(int peerSlot) {
         p.locX = loc.X; p.locY = loc.Y; p.locZ = loc.Z;
         p.rotPitch = rot.Pitch; p.rotYaw = rot.Yaw; p.rotRoll = rot.Roll;
         p.scaleX = scl.X; p.scaleY = scl.Y; p.scaleZ = scl.Z;
-        // Mark save-persisted NPCs so the joiner ADOPTS its own local twin (class-match in
-        // coop/npc_adoption) instead of spawning a duplicate. A non-None int_save Key == this NPC
-        // is a save object both peers booted (the kerfur); a host-spawned transient enemy has no
-        // key -> savePersisted=0 -> the receiver fresh-spawns a mirror. Only the PRESENCE of a key
-        // is portable, never its value: the kerfur's key is minted RANDOM per load, so it differs
-        // across peers and key-equality adoption cannot work.
-        p.savePersisted = ue_wrap::kerfur::HasSaveKey(actor) ? 1 : 0;
+        // A joiner adopts the native save twin by class and position. The kerfur has a live
+        // save key; living Erie's getData writes its class, transform and fixed "eriePlush" key
+        // without exposing a live key field. If no twin was loaded, adoption spawns from replay.
+        const bool livingErie = erieClass && R::IsDescendantOfAny(R::ClassOf(actor), &erieClass, 1);
+        p.savePersisted = (livingErie || ue_wrap::kerfur::HasSaveKey(actor)) ? 1 : 0;
         // Carry the off->active dup RETIRE key for a kerfur that was OFF at the blob instant and
         // the host turned ON in the join window. GetOriginOffEidForEid returns the host EID of the
         // off-prop it replaced (kInvalidId for an always-active kerfur), and the joiner retires its

@@ -97,6 +97,7 @@ constexpr ClientAuthorship AuthorshipOf(ReliableKind k) {
     case ReliableKind::FishingLine:
     case ReliableKind::WorkbenchCraft:
     case ReliableKind::MinerFarm:  // the handler permits only client intents on this edge
+    case ReliableKind::Microwave:  // the handler permits only client intents on this edge
     case ReliableKind::WallBuildRequest:
     case ReliableKind::DeskPanelsIntent:
     case ReliableKind::PhysModsState:

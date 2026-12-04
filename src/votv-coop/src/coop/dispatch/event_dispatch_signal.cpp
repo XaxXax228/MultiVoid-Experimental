@@ -28,6 +28,7 @@
 #include "coop/interactables/desk_panels_sync.h"
 #include "coop/interactables/workbench_sync.h"
 #include "coop/interactables/miner_farm.h"
+#include "coop/interactables/microwave_sync.h"
 #include "coop/items/fishing_line.h"
 #include "coop/interactables/open_container_sync.h"
 #include "coop/interactables/build_wall_sync.h"
@@ -153,6 +154,10 @@ bool HandleSignalEvent(net::Session& session, const net::Session::ReliableMessag
     case net::ReliableKind::MinerFarm:
         if (msg.senderPeerSlot >= 0 && msg.senderPeerSlot < net::kMaxPeers)
             coop::miner_farm::OnMessage(session, msg.payload, msg.payloadLen, static_cast<uint8_t>(msg.senderPeerSlot));
+        break;
+    case net::ReliableKind::Microwave:
+        if (msg.senderPeerSlot >= 0 && msg.senderPeerSlot < net::kMaxPeers)
+            coop::microwave_sync::OnMessage(session, msg.payload, msg.payloadLen, static_cast<uint8_t>(msg.senderPeerSlot));
         break;
     case net::ReliableKind::WorkbenchCraft:
         coop::workbench_sync::OnMessage(msg.payload, msg.payloadLen, msg.senderPeerSlot);

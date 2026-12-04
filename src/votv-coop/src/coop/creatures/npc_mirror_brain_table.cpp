@@ -118,6 +118,11 @@ constexpr EntryTable kTables[] = {
     {P::name::NpcClass_Fossilhound, kFossilhound, sizeof(kFossilhound) / sizeof(kFossilhound[0])},
     {P::name::NpcClass_GeomOcta, kGeomOcta, sizeof(kGeomOcta) / sizeof(kGeomOcta[0])},
     {P::name::NpcClass_Tomtenisse, kTomtenisse, sizeof(kTomtenisse) / sizeof(kTomtenisse[0])},
+    // Erie's AnimBP reads velocity independently. Its character graph can move or replace
+    // itself, steal props, or release a stored prop on destruction.
+    {P::name::NpcClass_LivingErie, nullptr, 0},
+    {P::name::NpcClass_LivingErieGood, nullptr, 0},
+    {P::name::NpcClass_LivingErieEvil, nullptr, 0},
 };
 
 constexpr size_t kTableCount = sizeof(kTables) / sizeof(kTables[0]);

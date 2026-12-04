@@ -2,6 +2,14 @@
 // mod's capture on that build (docs/bytecode-fingerprint.md); do not edit. Included by the census.
 inline constexpr const char* kRefBuild = "0.9.0n";
 inline constexpr RefFn kRefFns[] = {
+    {L"prop_microwave_c", L"actionoptionindex", L"prop_microwave_c.actionoptionindex", 0x5a7351a33bbf62a6ull, 0x875142241ae1724dull},
+    {L"prop_microwave_c", L"wave", L"prop_microwave_c.wave", 0x6a2d5d90ab51fa2dull, 0x252e3a4f05ae6b8aull},
+    {L"prop_popcorn_c", L"microwave", L"prop_popcorn_c.microwave", 0xcfef0b5cd644a379ull, 0x5cc4b7bf42205cfaull},
+    {L"prop_erieplush_c", L"executeubergraph_prop_erieplush", L"prop_erieplush_c.executeubergraph_prop_erieplush", 0xd3c93c9d2749b427ull, 0x875087f2898beb41ull},
+    {L"eriechop_c", L"executeubergraph_eriechop", L"eriechop_c.executeubergraph_eriechop", 0xd3c93c9d2749b427ull, 0x651a20da821430adull},
+    {L"erieplushlive_c", L"executeubergraph_erieplushlive", L"erieplushlive_c.executeubergraph_erieplushlive", 0xd3c93c9d2749b427ull, 0xcc1910abb52cf9c6ull},
+    {L"erieplushlive_good_c", L"executeubergraph_erieplushlive_good", L"erieplushlive_good_c.executeubergraph_erieplushlive_good", 0xd3c93c9d2749b427ull, 0xb0f2ac50890fecaeull},
+    {L"erieplushlive_evil_c", L"executeubergraph_erieplushlive_evil", L"erieplushlive_evil_c.executeubergraph_erieplushlive_evil", 0xd3c93c9d2749b427ull, 0xc5e384729cea89efull},
     {L"prop_erieplush_c", L"bndevt__prop_erieplush_staticmesh_k2node_componentboundevent_0_componenthitsignature__delegatesignature", L"prop_erieplush_c.bndevt__prop_erieplush_staticmesh_k2node_componentboundevent_0_componenthitsignature__delegatesignature", 0x28c5926c7d6d77e6ull, 0xa256740825dfecd8ull},
     {L"prop_erieplush_c", L"upd", L"prop_erieplush_c.upd", 0x6a2d5d90ab51fa2dull, 0xada49d3d518541ceull},
     {L"prop_pencil_c", L"playerhanduse_lmb", L"prop_pencil_c.playerhanduse_lmb", 0x5de5f12d89a97b5eull, 0x2887c713e96c4a10ull},

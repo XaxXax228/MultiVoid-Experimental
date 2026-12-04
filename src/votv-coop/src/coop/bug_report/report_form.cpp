@@ -5,8 +5,13 @@
 #include "l10n/mark.h"
 #include "ue_wrap/core/log.h"
 
+#include <utility>
+
 namespace coop::bug_report {
 namespace {
+
+constexpr std::string_view kIssuePage = "https://github.com/XaxXax228/MultiVoid-Experimental/issues/new";
+constexpr size_t kIssueUrlMax = 1800;
 
 bool IsSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
@@ -24,6 +29,23 @@ std::string_view Trimmed(std::string_view s) {
     return s;
 }
 
+std::string EncodeQuery(std::string_view value) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string encoded;
+    for (const unsigned char c : value) {
+        const bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                                (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+        if (unreserved) {
+            encoded += static_cast<char>(c);
+        } else {
+            encoded += '%';
+            encoded += hex[c >> 4];
+            encoded += hex[c & 0x0F];
+        }
+    }
+    return encoded;
+}
+
 }  // namespace
 
 const char* ValidateForm(const Form& f) {
@@ -38,6 +60,33 @@ const char* ValidateForm(const Form& f) {
 std::string ReportText(const Form& f) {
     return "What happened:\n" + f.happened + "\n\nWhat you expected:\n" + f.expected +
            "\n\nContact: " + f.contact + "\n";
+}
+
+const char* ValidateIssueTitle(std::string_view title) {
+    if (Trimmed(title).empty()) return L10N_MARK("Enter a short title for the issue.");
+    if (title.size() > kIssueTitleMaxBytes) return L10N_MARK("That text is too long.");
+    return nullptr;
+}
+
+IssueDraft BuildIssueDraft(std::string_view title, const Form& form, std::string_view version) {
+    std::string body = "## What happened\n";
+    body += Trimmed(form.happened);
+    const auto expected = Trimmed(form.expected);
+    if (!expected.empty()) {
+        body += "\n\n## Expected behavior\n";
+        body += expected;
+    }
+    body += "\n\nBuild: ";
+    body += version;
+
+    std::string url(kIssuePage);
+    url += "?title=";
+    url += EncodeQuery(Trimmed(title));
+    const std::string bodyQuery = "&body=" + EncodeQuery(body);
+    // Keep an editable title in the browser when the full report exceeds a short launch URL.
+    const bool bodyInUrl = url.size() + bodyQuery.size() <= kIssueUrlMax;
+    if (bodyInUrl) url += bodyQuery;
+    return {std::move(url), std::move(body), bodyInUrl};
 }
 
 bool IsReadableLogFormat(std::string_view line2) {

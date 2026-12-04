@@ -318,6 +318,9 @@ msgstr "[[Banned]]"
 msgid "Body skin not saved"
 msgstr "[[Body skin not saved]]"
 
+msgid "Browser launch failed. Copy the issue text and open the repository in your browser."
+msgstr "[[Browser launch failed. Copy the issue text and open the repository in your browser.]]"
+
 msgid "COULD NOT CONNECT"
 msgstr "[[COULD NOT CONNECT]]"
 
@@ -343,6 +346,9 @@ msgstr "[[Click on the name of the rule to see its description.]]"
 
 msgid "Click to mute your mic"
 msgstr "[[Click to mute your mic]]"
+
+msgid "Clipboard unavailable. Open the draft or copy the descriptions manually."
+msgstr "[[Clipboard unavailable. Open the draft or copy the descriptions manually.]]"
 
 #, c-format
 msgid "Code %s -- include it in a bug report"
@@ -378,6 +384,9 @@ msgstr "[[Contact (optional, e.g. a Discord name)]]"
 
 msgid "Continue anyway"
 msgstr "[[Continue anyway]]"
+
+msgid "Copy issue text"
+msgstr "[[Copy issue text]]"
 
 msgid "Cosmetics"
 msgstr "[[Cosmetics]]"
@@ -489,6 +498,9 @@ msgstr "[[Empty it before putting it in a shared container.]]"
 msgid "Enter = send, Esc = close, Up/Down = history"
 msgstr "[[Enter = send, Esc = close, Up/Down = history]]"
 
+msgid "Enter a short title for the issue."
+msgstr "[[Enter a short title for the issue.]]"
+
 msgid "Everyone in the registry is online."
 msgstr "[[Everyone in the registry is online.]]"
 
@@ -538,6 +550,12 @@ msgstr "[[ID]]"
 
 msgid "Interface"
 msgstr "[[Interface]]"
+
+msgid "Issue text copied."
+msgstr "[[Issue text copied.]]"
+
+msgid "Issue title"
+msgstr "[[Issue title]]"
 
 #, c-format
 msgid "Joined %1$s's game"
@@ -740,6 +758,15 @@ msgstr "[[Offline (seen before)]]"
 
 msgid "Online"
 msgstr "[[Online]]"
+
+msgid "Open GitHub issue draft"
+msgstr "[[Open GitHub issue draft]]"
+
+msgid "Opened the GitHub issue draft."
+msgstr "[[Opened the GitHub issue draft.]]"
+
+msgid "Opening GitHub..."
+msgstr "[[Opening GitHub...]]"
 
 msgid "Other"
 msgstr "[[Other]]"
@@ -1052,6 +1079,9 @@ msgstr "[[That text is too long.]]"
 msgid "That's your own server -- you're already hosting it."
 msgstr "[[That's your own server -- you're already hosting it.]]"
 
+msgid "The GitHub draft uses the issue title and descriptions. Review it in your browser before submitting."
+msgstr "[[The GitHub draft uses the issue title and descriptions. Review it in your browser before submitting.]]"
+
 msgid "The ban file has entries this version cannot read, so bans made now last until the server stops. See the log."
 msgstr "[[The ban file has entries this version cannot read, so bans made now last until the server stops. See the log.]]"
 
@@ -1060,6 +1090,9 @@ msgstr "[[The connection fell too far behind and was closed.]]"
 
 msgid "The connection was lost."
 msgstr "[[The connection was lost.]]"
+
+msgid "The description is too long to prefill. Copy the issue text and paste it into the GitHub draft."
+msgstr "[[The description is too long to prefill. Copy the issue text and paste it into the GitHub draft.]]"
 
 msgid "The download of the host's world stopped part way through."
 msgstr "[[The download of the host's world stopped part way through.]]"

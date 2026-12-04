@@ -1,0 +1,81 @@
+# Russian strings for the bug report pane.
+msgid ""
+msgstr ""
+"Project-Id-Version: MultiVoid Experimental Sync\n"
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "Report a bug"
+msgstr "Сообщить об ошибке"
+
+msgid "Report"
+msgstr "Отчёт"
+
+msgid "Issue title"
+msgstr "Краткий заголовок"
+
+msgid "What happened"
+msgstr "Что произошло"
+
+msgid "What you expected"
+msgstr "Как должно было быть"
+
+msgid "Open GitHub issue draft"
+msgstr "Открыть черновик на GitHub"
+
+msgid "Copy issue text"
+msgstr "Скопировать текст отчёта"
+
+msgid "The GitHub draft uses the issue title and descriptions. Review it in your browser before submitting."
+msgstr "В черновик попадут заголовок и описания. Проверьте их в браузере перед отправкой."
+
+msgid "Opening GitHub..."
+msgstr "Открываем GitHub…"
+
+msgid "Opened the GitHub issue draft."
+msgstr "Черновик открыт на GitHub."
+
+msgid "The description is too long to prefill. Copy the issue text and paste it into the GitHub draft."
+msgstr "Описание слишком длинное для автозаполнения. Скопируйте текст отчёта и вставьте его в черновик на GitHub."
+
+msgid "Browser launch failed. Copy the issue text and open the repository in your browser."
+msgstr "Браузер не открылся. Скопируйте текст отчёта и откройте репозиторий в браузере."
+
+msgid "Issue text copied."
+msgstr "Текст отчёта скопирован."
+
+msgid "Clipboard unavailable. Open the draft or copy the descriptions manually."
+msgstr "Буфер обмена недоступен. Откройте черновик или скопируйте описания вручную."
+
+msgid "Enter a short title for the issue."
+msgstr "Введите краткий заголовок."
+
+msgid "Please describe what happened (at least 20 characters)."
+msgstr "Опишите, что произошло, не менее чем в 20 символах."
+
+msgid "That text is too long."
+msgstr "Текст слишком длинный."
+
+msgid "Contact (optional, e.g. a Discord name)"
+msgstr "Контакт для локального отчёта (необязательно, например имя в Discord)"
+
+msgid "Files that will be included"
+msgstr "Файлы в локальном архиве"
+
+msgid "Saves a report file on this PC. Nothing is sent."
+msgstr "Архив с диагностикой сохраняется на этом компьютере."
+
+msgid "Save report"
+msgstr "Сохранить архив"
+
+msgid "Saving the report..."
+msgstr "Сохраняем отчёт…"
+
+msgid "Show in folder"
+msgstr "Показать в папке"
+
+#, c-format
+msgid "Saved: %1$s (%2$llu KB)"
+msgstr "Сохранено — %1$s (%2$llu КБ)"

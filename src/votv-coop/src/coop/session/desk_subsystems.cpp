@@ -9,6 +9,7 @@
 #include "coop/interactables/desk_panels_sync.h"
 #include "coop/interactables/workbench_sync.h"
 #include "coop/interactables/miner_farm.h"
+#include "coop/interactables/microwave_sync.h"
 #include "coop/interactables/open_container_sync.h"
 #include "coop/interactables/build_wall_sync.h"
 #include "coop/interactables/build_wall_requests.h"
@@ -40,6 +41,7 @@ void Install(coop::net::Session& session) {
     coop::desk_panels_sync::Install(&session);
     coop::workbench_sync::Install(&session);
     coop::miner_farm::Install(&session);
+    coop::microwave_sync::Install(&session);
     coop::open_container_sync::Install(&session);
     coop::build_wall_sync::Install(&session);
     coop::build_wall_requests::Install(&session);
@@ -65,6 +67,7 @@ void Tick() {
     coop::desk_panels_sync::Tick();
     coop::workbench_sync::Tick();
     coop::miner_farm::Tick();
+    coop::microwave_sync::Tick();
     coop::open_container_sync::Tick();
     coop::build_wall_sync::Tick();
     coop::build_wall_requests::Tick();
@@ -102,6 +105,7 @@ void OnDisconnect() {
     coop::desk_panels_sync::Reset();
     coop::workbench_sync::Reset();
     coop::miner_farm::Reset();
+    coop::microwave_sync::OnDisconnect();
     coop::open_container_sync::Reset();
     coop::build_wall_sync::Reset();
     coop::build_wall_requests::Reset();

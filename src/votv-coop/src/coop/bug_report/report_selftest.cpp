@@ -241,6 +241,20 @@ void FormCases(Checker& check) {
     g.contact = "c";
     check(ReportText(g) == "What happened:\na\n\nWhat you expected:\nb\n\nContact: c\n", "the report's text");
 
+    check(ValidateIssueTitle(" \t") && !ValidateIssueTitle("Hinge"), "an issue title is required");
+    const IssueDraft shortIssue = BuildIssueDraft(" \xD0\xAD & #1 ", {"Two objects", "One object", "test contact"}, "0.9.0n b60317");
+    check(shortIssue.bodyInUrl && shortIssue.url.starts_with(
+              "https://github.com/XaxXax228/MultiVoid-Experimental/issues/new?title=%D0%AD%20%26%20%231&body="),
+          "the GitHub URL keeps UTF-8 and reserved query bytes escaped");
+    check(shortIssue.body.find("0.9.0n b60317") != std::string::npos &&
+              shortIssue.body.find("test contact") == std::string::npos &&
+              shortIssue.url.find("test%20contact") == std::string::npos,
+          "a GitHub draft includes the build and leaves the local contact out");
+    const IssueDraft longIssue = BuildIssueDraft("Hinge", {std::string(kFieldMaxBytes, '#'), {}, {}}, "0.9.0n b60317");
+    check(!longIssue.bodyInUrl && longIssue.url.ends_with("?title=Hinge") &&
+              longIssue.body.find(std::string(kFieldMaxBytes, '#')) != std::string::npos,
+          "a long issue keeps its full body for copying");
+
     check(IsReadableLogFormat("log format 1") && IsReadableLogFormat("log format 1\r"),
           "this build's log format");
     check(!IsReadableLogFormat("log format 2") && !IsReadableLogFormat("[12:00:00] [INFO ] x"),

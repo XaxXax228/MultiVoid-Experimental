@@ -8,6 +8,7 @@
 #include "coop/config/config_registry.h"
 #include "coop/element/death_seam.h"
 #include "coop/element/element.h"
+#include "coop/world/spawn_authority.h"
 
 #include "ue_wrap/actors/fossilhound.h"
 #include "ue_wrap/actors/zombie.h"
@@ -45,6 +46,11 @@ UE_FACT_FN(kRowFunguy, "npc_mirror_brain", L"npc_funguy_C", L"ExecuteUbergraph_n
 UE_FACT_FN(kRowArirFollower, "npc_mirror_brain", L"npc_arirFollower_C", L"ExecuteUbergraph_npc_arirFollower", Declared);
 UE_FACT_FN(kRowFigura, "npc_mirror_brain", L"figura_C", L"ExecuteUbergraph_figura", Declared);
 UE_FACT_FN(kRowTomtenisse, "npc_mirror_brain", L"tomtenisse_C", L"ExecuteUbergraph_tomtenisse", Declared);
+UE_FACT_FN(kRowLivingErie, "npc_mirror_brain", L"eriePlushLive_C", L"ExecuteUbergraph_eriePlushLive", Declared);
+UE_FACT_FN(kRowLivingErieGood, "npc_mirror_brain", L"eriePlushLive_good_C", L"ExecuteUbergraph_eriePlushLive_good",
+           Declared);
+UE_FACT_FN(kRowLivingErieEvil, "npc_mirror_brain", L"eriePlushLive_evil_C", L"ExecuteUbergraph_eriePlushLive_evil",
+           Declared);
 
 constexpr int kTagZombie   = 0x4D505A30;  // 'MPZ0'
 constexpr int kTagSummoner = 0x4D505A41;  // 'MPZA'
@@ -53,6 +59,9 @@ constexpr int kTagSkerfuro = 0x4D505A53;  // 'MPZS'
 constexpr int kTagHound    = 0x4D504630;  // 'MPF0'
 constexpr int kTagGeomOcta = 0x4D504730;  // 'MPG0'
 constexpr int kTagTomtenisse = 0x4D505430;  // 'MPT0'
+constexpr int kTagLivingErie = 0x4D504530;      // 'MPE0'
+constexpr int kTagLivingErieGood = 0x4D504547;  // 'MPEG'
+constexpr int kTagLivingErieEvil = 0x4D504545;  // 'MPEE'
 
 // ---- The mark ----
 
@@ -149,6 +158,9 @@ Watch g_watches[] = {
     {&kRowArirFollower, 0x4D504633, R::ParamOffset{L"EntryPoint"}},
     {&kRowFigura, 0x4D504632, R::ParamOffset{L"EntryPoint"}},
     {&kRowTomtenisse, kTagTomtenisse, R::ParamOffset{L"EntryPoint"}},
+    {&kRowLivingErie, kTagLivingErie, R::ParamOffset{L"EntryPoint"}},
+    {&kRowLivingErieGood, kTagLivingErieGood, R::ParamOffset{L"EntryPoint"}},
+    {&kRowLivingErieEvil, kTagLivingErieEvil, R::ParamOffset{L"EntryPoint"}},
 };
 constexpr size_t kWatches = sizeof(g_watches) / sizeof(g_watches[0]);
 
@@ -237,10 +249,12 @@ bool PassTakes(void* actor, int32_t entry, const uint8_t* locals) {
     return false;
 }
 
-// Before a parked class's graph runs: a marked mirror's entry runs when its graph's table names it, and is refused
-// otherwise. No session test: a mirror world can outlive its session, and the mark alone says what the body is.
+// The mark also covers mirrors left alive during disconnect. Living Erie can additionally
+// load from the host's save before the guest knows its network ID, so park that body as well.
 sg::Verdict OnGraphPre(const sg::Call& call) {
-    if (!IsMarkedMirror(call.object)) return sg::Verdict::Run;
+    const bool livingErie = call.tag == kTagLivingErie || call.tag == kTagLivingErieGood || call.tag == kTagLivingErieEvil;
+    if (!IsMarkedMirror(call.object) && !(livingErie && coop::spawn_authority::IsActiveClientSession()))
+        return sg::Verdict::Run;
     Watch* w = WatchOf(call.tag);
     if (!w) return sg::Verdict::Run;
     if (t_pass.open && PassTakes(call.object, EntryOf(*w, call), call.locals)) return sg::Verdict::Run;

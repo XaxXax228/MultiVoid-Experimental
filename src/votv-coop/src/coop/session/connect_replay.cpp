@@ -13,6 +13,7 @@
 #include "coop/interactables/desk_panels_sync.h"
 #include "coop/interactables/workbench_sync.h"
 #include "coop/interactables/miner_farm.h"
+#include "coop/interactables/microwave_sync.h"
 #include "coop/interactables/open_container_sync.h"
 #include "coop/interactables/build_wall_sync.h"
 #include "coop/interactables/physmods_sync.h"  // desk physical-modules lane
@@ -153,6 +154,7 @@ void ConnectReplayForSlot(int slot) {
     coop::desk_panels_sync::Reseed(slot);
     coop::workbench_sync::Reseed(slot);
     coop::miner_farm::Reseed(slot);
+    coop::microwave_sync::QueueConnectBroadcastForSlot(slot);
     coop::open_container_sync::Reseed(slot);
     coop::build_wall_sync::Reseed(slot);
     coop::physmods_sync::QueueConnectBroadcastForSlot(slot);  // canonical module array (ground truth over save drift)

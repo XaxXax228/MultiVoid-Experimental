@@ -394,6 +394,10 @@ msgstr ""
 msgid "Body skin not saved"
 msgstr ""
 
+#: src/ui/bug_report_pane.cpp
+msgid "Browser launch failed. Copy the issue text and open the repository in your browser."
+msgstr ""
+
 #: src/ui/end_reason_dialog.cpp
 msgid "COULD NOT CONNECT"
 msgstr ""
@@ -426,6 +430,10 @@ msgstr ""
 
 #: src/ui/scoreboard.cpp
 msgid "Click to mute your mic"
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "Clipboard unavailable. Open the draft or copy the descriptions manually."
 msgstr ""
 
 #: src/ui/end_reason_dialog.cpp
@@ -468,6 +476,10 @@ msgstr ""
 
 #: src/ui/game_build_dialog.cpp
 msgid "Continue anyway"
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "Copy issue text"
 msgstr ""
 
 #: src/ui/dev_menu.cpp
@@ -609,6 +621,10 @@ msgstr ""
 msgid "Enter = send, Esc = close, Up/Down = history"
 msgstr ""
 
+#: src/coop/bug_report/report_form.cpp
+msgid "Enter a short title for the issue."
+msgstr ""
+
 #: src/ui/admin_panel.cpp
 msgid "Everyone in the registry is online."
 msgstr ""
@@ -666,6 +682,14 @@ msgstr ""
 
 #: src/ui/dev_menu.cpp
 msgid "Interface"
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "Issue text copied."
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "Issue title"
 msgstr ""
 
 #: src/coop/session/player_handshake.cpp
@@ -928,6 +952,18 @@ msgstr ""
 
 #: src/ui/admin_panel.cpp
 msgid "Online"
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "Open GitHub issue draft"
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "Opened the GitHub issue draft."
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "Opening GitHub..."
 msgstr ""
 
 #: src/ui/world_rules_panel.cpp
@@ -1305,6 +1341,10 @@ msgstr ""
 msgid "That's your own server -- you're already hosting it."
 msgstr ""
 
+#: src/ui/bug_report_pane.cpp
+msgid "The GitHub draft uses the issue title and descriptions. Review it in your browser before submitting."
+msgstr ""
+
 #: src/ui/admin_panel.cpp
 msgid "The ban file has entries this version cannot read, so bans made now last until the server stops. See the log."
 msgstr ""
@@ -1315,6 +1355,10 @@ msgstr ""
 
 #: src/coop/net/end_reason.cpp
 msgid "The connection was lost."
+msgstr ""
+
+#: src/ui/bug_report_pane.cpp
+msgid "The description is too long to prefill. Copy the issue text and paste it into the GitHub draft."
 msgstr ""
 
 #: src/coop/net/end_reason.cpp

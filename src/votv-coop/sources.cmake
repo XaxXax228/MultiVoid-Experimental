@@ -468,6 +468,7 @@ set(VOTVCOOP_SOURCES
     src/coop/interactables/desk_panels_sync.cpp
     src/coop/interactables/workbench_sync.cpp
     src/coop/interactables/miner_farm.cpp
+    src/coop/interactables/microwave_sync.cpp
     src/coop/interactables/open_container_sync.cpp
     src/coop/interactables/build_wall_sync.cpp
     src/coop/interactables/build_wall_hit.cpp
