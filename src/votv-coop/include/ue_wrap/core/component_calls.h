@@ -1,0 +1,37 @@
+// ue_wrap/core/component_calls.h -- GENERIC reflected component/widget calls.
+//
+// The helpers are not desk-specific: each resolves its UFunction lazily from the PASSED
+// object's own class and caches it, so any module driving a UTextBlock / UAudioComponent /
+// UActorComponent / USceneComponent through reflection can use them.
+// Game thread (reflected UFunction dispatch).
+
+#pragma once
+
+namespace ue_wrap::component_calls {
+
+// UTextBlock::SetText(FText) -- param name InText/inText resolved once.
+bool SetText(void* textBlock, const wchar_t* text);
+
+// UAudioComponent::SetSound(USoundBase*).
+bool SetSound(void* comp, void* sound);
+
+// UActorComponent::Activate(bReset=true).
+bool Activate(void* comp);
+
+// UActorComponent::SetActive(bNewActive, bReset), resolved on the component's class through the dispatch cache,
+// which climbs to UActorComponent, where the function is declared.
+bool SetActive(void* comp, bool value, bool reset);
+
+// UAudioComponent::SetVolumeMultiplier(float). The caller owns any clamping
+// semantics (e.g. the desk's FClamp(v/10, 0.1, 5)).
+bool SetVolumeMultiplier(void* comp, float mult);
+
+// Dispatch a parameterless UFunction on obj (fn already resolved by the caller).
+bool CallParamless(void* obj, void* fn);
+
+// Dispatch the parameterless UFunction `verb` on obj, looked up on obj's own class through the
+// dispatch cache, which climbs to the declaring class. False when it does not resolve or the call
+// fails.
+bool CallParamlessNamed(void* obj, const wchar_t* verb);
+
+}  // namespace ue_wrap::component_calls

@@ -1,0 +1,1125 @@
+// coop/interactables/meadow_db_sync.cpp -- see coop/interactables/meadow_db_sync.h. A
+// content-hash multiset shadow over the saved signals, taken of the database the first time the lane
+// needs it and reconciled at the exit of every body that writes the database; id-preserving reflected addSignal and
+// removeSignal applies; tombstone counts. The per-slot join seed is meadow_db_join.cpp's, sharing the
+// waiting lines through meadow_db_internal.h. An apply and its shadow update are game-thread-atomic per
+// line. The client lane sends nothing until its own world-ready announce.
+
+#include "coop/interactables/meadow_db_sync.h"
+
+#include "coop/element/intent_authority.h"
+#include "coop/interactables/camera_toggle_intent.h"
+#include "coop/interactables/device_occupancy.h"
+#include "coop/net/blob_chunks.h"
+#include "coop/net/session.h"
+#include "coop/interactables/meadow_db_hash.h"
+#include "coop/interactables/meadow_db_internal.h"
+#include "coop/interactables/meadow_db_park.h"
+#include "coop/interactables/meadow_db_writers.h"
+#include "coop/interactables/meadow_rename_wire.h"
+#include "coop/interactables/signal_wire.h"
+#include "coop/session/net_pump.h"
+
+#include "ue_wrap/core/cached_obj_ref.h"
+#include "ue_wrap/core/log.h"
+#include "ue_wrap/core/script_gate.h"
+#include "ue_wrap/desk/meadow_store.h"
+#include "ue_wrap/desk/signal_dynamic.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <deque>
+#include <map>
+#include <vector>
+
+namespace coop::meadow_db_sync {
+namespace {
+
+namespace MH = coop::meadow_db_hash;
+namespace MR = coop::meadow_rename_wire;
+namespace MS = ue_wrap::meadow_store;
+namespace SD = ue_wrap::signal_dynamic;
+namespace sg = ue_wrap::script_gate;
+using Clock = std::chrono::steady_clock;
+
+std::atomic<coop::net::Session*> g_session{nullptr};
+
+constexpr auto kRetryInterval = std::chrono::milliseconds(1000);
+// Parked lines replayed per tick: an order line re-reads the whole database, so a long pen drains over frames.
+constexpr size_t kDrainPerTick = 16;
+constexpr auto kAssemblyTTL   = std::chrono::seconds(20);
+
+// The database's writers are coop/interactables/meadow_db_writers'. Each body's entry takes the shadow if
+// the lane has none of this database yet, and its exit sends what it changed.
+bool g_writersSettled = false;  // their names resolved at the gate, each live or dead for good
+
+// The lane's own verb calls in progress (game thread). Its applies run the same verbs a player does, and
+// keep the shadow themselves in the same callback, so a writer's exit inside one sends nothing. A scope
+// in our own frame, which every path out of the call unwinds.
+int g_applyDepth = 0;
+struct ApplyScope {
+    ApplyScope() { ++g_applyDepth; }
+    ~ApplyScope() { --g_applyDepth; }
+    ApplyScope(const ApplyScope&) = delete;
+    ApplyScope& operator=(const ApplyScope&) = delete;
+};
+
+// The shadow: the broadcast-acknowledged multiset, of the database whose save object `g_primedIn` holds.
+std::map<uint64_t, int32_t> g_shadow;   // ContentHash -> count
+bool g_primed = false;
+uint64_t g_primeCount = 0;              // shadows taken this session: a writer's exit tells its own apart
+bool g_primeMissed = false;             // a writer entered while the database could not be read
+ue_wrap::CachedObjRef g_primedIn;
+uint64_t g_opCounter = 0;               // GT-monotonic line-author counter
+
+// Order as state: the sort order is synced. The baseline is the sequence every peer will hold once
+// the lines authored so far reach it -- each receiver takes a delete's first row of that content out and
+// puts an append at the tail -- so an order line goes exactly when this peer's own order differs from it.
+// Convergence is host-canonical: client lines are host-terminal, the host applies last-writer-wins and
+// broadcasts its canonical, and clients apply host-authored lines only.
+std::vector<uint64_t> g_orderBase;
+coop::blob_chunks::Assembler g_orderAsm;
+
+// Pending: authored lines whose send failed, and a pre-ready client's organic lines.
+using internal::Pending;
+std::vector<Pending> g_pending;
+
+bool g_orderPending = false;  // an order change detected but not yet sent/broadcast
+
+// The order owed where the baseline cannot see it, host only. After this host applies a client's line,
+// every peer is owed its canonical: the author placed its row where its own lines left it, which this
+// host cannot see -- two peers adding within one round trip end in opposite orders, each matching its
+// own baseline. And a joiner is owed the canonical its seed held behind waiting lines, or whose send was
+// refused: this host's own order already matches its baseline, so nothing else would send it. The retry
+// sends both once no line waits.
+bool     g_owedAll = false;
+uint32_t g_owedSlots = 0;
+
+// [dev] DebugHoldAppends: this peer's appends wait as a refused send's do, so the selftest can put a row
+// on this peer that no other peer has seen yet.
+bool g_debugHoldAppends = false;
+// [dev] DebugAway: this peer's database reads as away, as in a travel, so the selftest can send it lines
+// that must wait.
+bool g_debugAway = false;
+bool g_awaySaid = false;  // the lines waiting for the database, said once an episode
+bool g_wasParking = false;  // last tick, lines waited for the database or it was away: held deletes stood still
+size_t g_drained = 0;       // parked lines replayed since the pen last emptied, said when it empties
+
+coop::blob_chunks::Assembler g_assembler;
+coop::blob_chunks::Assembler g_repairAsm;
+uint32_t g_nextSeq = 1;
+Clock::time_point g_nextRetry{};
+
+// Repairs are rare. A guest requests absolute counts only for the hashes of a
+// canonical rename it could not apply, with at most one request in flight.
+constexpr size_t kRepairQueueLimit = 16;
+constexpr size_t kRecentRenameLimit = 64;
+constexpr auto kRepairRetry = std::chrono::seconds(5);
+constexpr auto kDisplacedDeleteWindow = std::chrono::seconds(20);
+struct Repair {
+    MR::RepairKey key;
+    uint32_t ticket = 0;
+    uint64_t opAt = 0;
+    Clock::time_point retryAt{};
+    unsigned attempts = 0;
+};
+std::deque<Repair> g_repairs;
+struct RecentRename { MR::RepairKey key; Clock::time_point at; };
+std::deque<RecentRename> g_recentRenames;
+std::array<Clock::time_point, coop::net::kMaxPeers> g_repairReplyAt{};
+
+// Session totals, logged once a minute while any is not zero.
+uint64_t g_cAppendsSent = 0, g_cDeletesSent = 0, g_cAppendsApplied = 0,
+         g_cDeletesApplied = 0, g_cTombConsumed = 0, g_cSeedLines = 0,
+         g_cOrderSent = 0, g_cOrderApplied = 0, g_cCanonicalSent = 0, g_cRenamesSent = 0;
+Clock::time_point g_nextStats{};
+
+coop::meadow_db_sync::ApplyObserver g_applyObserver = nullptr;  // [dev] the selftest's
+void NotifyApplied() {
+    if (g_applyObserver) g_applyObserver();
+}
+
+// Helpers.
+
+using internal::IsHost;
+
+// The client lane is mute until its own world-ready announce: a pre-ready client line reaching
+// the host before the flip rides the seed back as a duplicate. The host is always ready.
+bool CanSend() {
+    return IsHost() || coop::net_pump::HasAnnouncedWorldReady();
+}
+
+int32_t SumShadow() {
+    int32_t n = 0;
+    for (const auto& [h, c] : g_shadow) n += c;
+    return n;
+}
+
+// The net pending effect on the local store against the shadow: an append +1, a delete -1.
+int32_t PendingNetAll() {
+    int32_t n = 0;
+    for (const auto& p : g_pending) n += p.isDelete ? -1 : 1;
+    return n;
+}
+
+// Whether a line of this row's content still waits. A later line of the row goes behind it: a delete
+// that overtook its row's append would find nothing and leave a tombstone the append then dies on, so no
+// peer would hold the row while the author's shadow counted it.
+bool RowWaits(uint64_t hash) {
+    for (const auto& p : g_pending)
+        if (p.hash == hash) return true;
+    return false;
+}
+
+void EraseFirst(std::vector<uint64_t>& seq, uint64_t hash) {
+    for (auto it = seq.begin(); it != seq.end(); ++it) {
+        if (*it == hash) { seq.erase(it); return; }
+    }
+}
+
+void LogDigest(const char* why) {
+    uint64_t sum = 0;
+    int32_t n = 0;
+    for (const auto& [h, c] : g_shadow) {
+        n += c;
+        sum += h * static_cast<uint64_t>(c);  // wrapping, order-independent
+    }
+    UE_LOGI("meadow_db: digest n=%d sum=%016llx (%s)",
+            n, static_cast<unsigned long long>(sum), why);
+}
+
+// The shadow is taken of one database, the first time the lane needs it: a writer's entry, a line to
+// apply, a retry. The database lives on the save object the gamemode takes from the game instance, so a
+// travel keeps it, and with it the shadow, the waiting lines and the tombstones; while no gamemode holds
+// it, as in a travel, the lane waits and drops nothing. A new save object -- a load, a rehost -- is a new
+// database, taken again, and the lines still waiting in the old one go with it; a joiner's seed carries
+// what they would have.
+bool EnsurePrimed() {
+    void* db = MS::EnsureResolved() ? MS::Database() : nullptr;
+    if (g_primed && db && g_primedIn.Is(db)) return true;
+    if (!db) return false;
+    if (g_primed) {
+        const size_t outgoing = g_pending.size(), held = meadow_db_park::HeldDeletes();
+        const size_t parked = meadow_db_park::Clear();
+        UE_LOGI("meadow_db: a new database -- the shadow, %zu waiting line(s), %zu held delete(s) and %zu parked "
+                "line(s) dropped", outgoing, held, parked);
+        g_awaySaid = false;
+        g_drained = 0;
+        internal::DropOwedSeeds();
+        g_primed = false;
+        g_shadow.clear();
+        g_pending.clear();
+        g_repairs.clear();
+        g_recentRenames.clear();
+        g_orderBase.clear();
+        g_orderPending = false;
+        g_owedAll = false;
+        g_owedSlots = 0;
+    }
+    if (!MH::HashStore(g_shadow, &g_orderBase)) return false;
+    g_primedIn.Set(db);
+    g_primed = true;
+    ++g_primeCount;
+    UE_LOGI("meadow_db: shadow primed at %zu row(s)", g_orderBase.size());
+    LogDigest("prime");
+    return true;
+}
+
+// Whether this peer's database or its laptop widget is away -- a travel between the gamemode that held them
+// and the next: an inbound line waits in the pen instead of applying. The lane says it itself, so the
+// store's widget test is the quiet one.
+bool Away() {
+    return g_debugAway || !EnsurePrimed() || !MS::Widget(/*quiet*/ true);
+}
+
+// An inbound line into the pen, while the database is away or lines already wait there, so none overtakes
+// another.
+void ParkLine(meadow_db_park::Kind kind, std::vector<uint8_t>&& blob, uint64_t hash, uint8_t senderSlot) {
+    if (!meadow_db_park::Park(kind, std::move(blob), hash, senderSlot)) return;
+    if (g_awaySaid) return;
+    g_awaySaid = true;
+    UE_LOGI("meadow_db: the database is away -- the lane's inbound lines wait for it");
+}
+
+bool Parking() {
+    return meadow_db_park::Parked() > 0 || Away();
+}
+
+// Send paths; the shadow advances only on successful delivery.
+
+bool SendAppendBroadcast(coop::net::Session* s, const std::vector<uint8_t>& blob) {
+    return coop::blob_chunks::SendBlob(
+        s, coop::net::ReliableKind::MeadowAppend, g_nextSeq++, blob);
+}
+
+bool SendDeleteBroadcast(coop::net::Session* s, uint64_t hash) {
+    coop::net::ContentHashPayload p{hash};
+    return s->SendReliable(coop::net::ReliableKind::MeadowDelete, &p, sizeof(p));
+}
+
+using internal::SendOrder;
+
+// Author one line: try to send now; on failure (or a muted pre-ready client) queue it as
+// pending. The shadow advances only on success; the order baseline at once, since every
+// peer will apply the line in its turn.
+void AuthorLine(coop::net::Session* s, uint64_t hash, bool isDelete,
+                const std::vector<uint8_t>& blob) {
+    ++g_opCounter;
+    if (isDelete) EraseFirst(g_orderBase, hash);
+    else g_orderBase.push_back(hash);
+    const bool sendable = s && s->connected() && CanSend() && !(g_debugHoldAppends && !isDelete) && !RowWaits(hash);
+    bool sent = false;
+    if (sendable) {
+        sent = isDelete ? SendDeleteBroadcast(s, hash)
+                        : SendAppendBroadcast(s, blob);
+    }
+    if (sent) {
+        if (isDelete) {
+            auto it = g_shadow.find(hash);
+            if (it != g_shadow.end() && --it->second <= 0) g_shadow.erase(it);
+            ++g_cDeletesSent;
+        } else {
+            ++g_shadow[hash];
+            ++g_cAppendsSent;
+        }
+    } else {
+        Pending p;
+        p.hash = hash;
+        p.isDelete = isDelete;
+        p.bornOp = g_opCounter;
+        if (!isDelete) p.blob = blob;
+        g_pending.push_back(std::move(p));
+    }
+}
+
+// The order line, when the order every peer will hold is not this peer's: the host's goes to every
+// peer, a client's to the host, which answers with its own. The FIFO guard: an order line that
+// references a hash whose append or delete is still pending would overtake it on the wire (the Default lane
+// orders only what was handed to the transport), the receiver would skip the unknown hash and the
+// late append would land at the tail, a permanent per-peer divergence -- so it waits for the queue to
+// empty. A send failure leaves the baseline old, so the retry sends it.
+void SendOrderIfDiffers(coop::net::Session* s, const std::vector<uint64_t>& seq) {
+    if (seq == g_orderBase && !g_owedAll) {
+        g_orderPending = false;
+    } else if (!s || !s->connected()) {
+        g_orderBase = seq;  // nobody to tell; a joiner gets the save and the seed
+        g_orderPending = false;
+        g_owedAll = false;
+    } else if (!g_pending.empty() || !CanSend() || !SendOrder(s, seq, IsHost() ? -1 : 0)) {
+        g_orderPending = true;
+    } else {
+        const bool canonical = g_owedAll;  // owed to every peer, whether or not this host's order moved
+        g_orderBase = seq;
+        g_orderPending = false;
+        if (IsHost()) {
+            g_owedAll = false;
+            g_owedSlots = 0;  // every ready slot has it now
+        }
+        ++(canonical ? g_cCanonicalSent : g_cOrderSent);
+        UE_LOGI("meadow_db: %s %s (n=%zu)", canonical ? "canonical order" : "order",
+                IsHost() ? "sent to every peer" : "sent to the host", seq.size());
+    }
+}
+
+// The seeds' orders still owed, each to its slot, once no line waits.
+void SendOwedOrders(coop::net::Session* s, const std::vector<uint64_t>& seq) {
+    if (!g_owedSlots || !g_pending.empty() || meadow_db_park::Parked() > 0 || !s || !s->connected()) return;
+    for (int slot = 1; slot < coop::net::kMaxPeers; ++slot) {
+        const uint32_t bit = 1u << slot;
+        if (!(g_owedSlots & bit) || !SendOrder(s, seq, slot)) continue;
+        g_owedSlots &= ~bit;
+        ++g_cCanonicalSent;
+        UE_LOGI("meadow_db: the seed's canonical order sent to slot %d (n=%zu)", slot, seq.size());
+    }
+}
+
+// What the writer bodies changed since the shadow, sent: each row that went a delete, each that came an
+// append in the database's own order, then the order line when the order every peer will hold after
+// those lines is not this peer's. Game thread.
+void Reconcile(coop::net::Session* s) {
+    if (!EnsurePrimed()) return;
+    std::map<uint64_t, int32_t> cur;
+    std::vector<uint64_t> seq;
+    if (!MH::HashStore(cur, &seq)) {
+        UE_LOGW("meadow_db: the database could not be read after a writer -- its change goes with the next one");
+        return;
+    }
+    // What every peer will hold: the shadow with the lines still waiting to go.
+    std::map<uint64_t, int32_t> target = g_shadow;
+    for (const auto& p : g_pending) target[p.hash] += p.isDelete ? -1 : 1;
+    static const std::vector<uint8_t> kNoBlob;
+    for (const auto& [h, c] : target) {
+        const auto it = cur.find(h);
+        for (int32_t drop = c - (it == cur.end() ? 0 : it->second); drop > 0; --drop)
+            AuthorLine(s, h, /*isDelete=*/true, kNoBlob);
+    }
+    std::map<uint64_t, int32_t> want;
+    for (const auto& [h, c] : cur) {
+        const auto it = target.find(h);
+        const int32_t w = c - (it == target.end() ? 0 : it->second);
+        if (w > 0) want[h] = w;
+    }
+    for (size_t i = 0; i < seq.size() && !want.empty(); ++i) {
+        const auto it = want.find(seq[i]);
+        if (it == want.end()) continue;
+        SD::Row r;
+        if (!MS::ReadRow(static_cast<int32_t>(i), r)) {
+            UE_LOGW("meadow_db: row %zu unreadable after a writer -- its append goes with the next one", i);
+            continue;
+        }
+        AuthorLine(s, seq[i], /*isDelete=*/false, coop::signal_wire::Serialize(r));
+        if (--it->second == 0) want.erase(it);
+    }
+    // A persistent mismatch after the reconcile is a real bug; every exit is instrumented.
+    const int32_t post = SumShadow() + PendingNetAll();
+    if (post != static_cast<int32_t>(seq.size()))
+        UE_LOGW("meadow_db: shadow/store mismatch persists after reconcile "
+                "(store %zu vs shadow+pending %d)", seq.size(), post);
+    else
+        LogDigest("writer");
+    SendOrderIfDiffers(s, seq);
+}
+
+// Outside a session the gate runs only for a dev probe that holds it; the lane takes no part there.
+coop::net::Session* RunningSession() {
+    auto* s = g_session.load(std::memory_order_acquire);
+    return (s && s->running()) ? s : nullptr;
+}
+
+sg::Verdict OnWriterPre(const sg::Call&) {
+    if (g_applyDepth > 0 || !RunningSession()) return sg::Verdict::Run;
+    g_primeMissed = !EnsurePrimed();
+    // At a writer's entry the shadow and the waiting lines add up to the database, unless a change came
+    // outside the watched writers' bodies -- a fault or another watcher's Cancel skips a writer's exit.
+    // Said here; this body's exit sends that change with its own.
+    const int32_t n = g_primeMissed ? -1 : MS::Count();
+    if (n >= 0 && n != SumShadow() + PendingNetAll())
+        UE_LOGW("meadow_db: the database holds %d row(s) at a writer's entry where the lane accounts for %d -- "
+                "a change came outside the watched writers", n, SumShadow() + PendingNetAll());
+    return sg::Verdict::Run;
+}
+
+void OnWriterPost(const sg::Call&) {
+    if (g_applyDepth > 0) return;  // the lane's own apply keeps its shadow in the same callback
+    coop::net::Session* s = RunningSession();
+    if (!s) return;
+    if (g_primeMissed) {
+        // The entry found no database. A shadow of this one kept from before the writer still diffs its
+        // change; a shadow first taken now already holds the change, and no peer is told.
+        g_primeMissed = false;
+        const uint64_t before = g_primeCount;
+        if (!EnsurePrimed() || g_primeCount != before) {
+            UE_LOGW("meadow_db: a writer ran before the lane had this database -- its change is not sent");
+            return;
+        }
+    }
+    Reconcile(s);
+}
+
+enum class RenameResult { Conflict, Unchanged, Applied };
+
+bool RecentlyDisplaced(uint64_t hash) {
+    const auto cutoff = Clock::now() - kDisplacedDeleteWindow;
+    for (auto it = g_recentRenames.rbegin(); it != g_recentRenames.rend() && it->at >= cutoff; ++it) {
+        if (it->key[1] == hash) return false;
+        if (it->key[0] == hash) return true;
+    }
+    return false;
+}
+
+void RememberRename(const MR::RepairKey& key) {
+    if (!MR::ValidRepairKey(key)) return;
+    // A host-authorized rename restores this content at a new point in the
+    // lane. A held delete from its former occurrence cannot erase the new one.
+    if (RecentlyDisplaced(key[1])) meadow_db_park::DropDeletes(key[1]);
+    if (g_recentRenames.size() == kRecentRenameLimit) g_recentRenames.pop_front();
+    g_recentRenames.push_back({key, Clock::now()});
+}
+
+RenameResult ApplyRename(const MR::Rename& change, const std::vector<uint64_t>& sequence, uint64_t& newHash) {
+    const auto old = change.target;
+    const int32_t index = MR::Locate(sequence, old);
+    const int32_t orderIndex = MR::Locate(g_orderBase, old);
+    const auto shadow = g_shadow.find(old.hash);
+    if (index < 0 || orderIndex < 0 || shadow == g_shadow.end() || shadow->second != old.count)
+        return RenameResult::Conflict;
+
+    SD::Row row;
+    if (!MS::ReadRow(index, row)) return RenameResult::Conflict;
+    if (row.name == change.name) return RenameResult::Unchanged;
+
+    row.name = change.name;
+    std::vector<uint8_t> scratch;
+    newHash = MH::HashRow(row, scratch);
+    if (change.newHash && newHash != change.newHash) return RenameResult::Conflict;
+    {
+        ApplyScope scope;
+        if (!MS::WriteRowName(index, row.name)) return RenameResult::Conflict;
+        if (--shadow->second == 0) g_shadow.erase(shadow);
+        ++g_shadow[newHash];
+        g_orderBase[static_cast<size_t>(orderIndex)] = newHash;
+        if (!MS::ApplyGenSignalList()) UE_LOGW("meadow_db: rename stored but the list refresh failed");
+    }
+    return RenameResult::Applied;
+}
+
+bool ReadOrder(std::vector<uint64_t>& order) {
+    std::map<uint64_t, int32_t> counts;
+    return MH::HashStore(counts, &order);
+}
+
+bool CommitHostRename(coop::net::Session& s, const MR::Rename& rename, MR::Packet& packet,
+                      uint8_t requester, const std::vector<uint64_t>& order) {
+    // A waiting legacy write to this content has not entered the reliable lane yet.
+    uint64_t newHash = 0;
+    const RenameResult result = RowWaits(rename.target.hash)
+        ? RenameResult::Conflict : ApplyRename(rename, order, newHash);
+    if (result == RenameResult::Conflict) {
+        UE_LOGI("meadow_db: rename conflict from slot %u (old=%016llx)", static_cast<unsigned>(requester),
+                static_cast<unsigned long long>(rename.target.hash));
+        return false;
+    }
+    if (result == RenameResult::Unchanged) return true;
+
+    // The host mutates once. SendReliable queues on backpressure in the same lane as
+    // Meadow's other writes. A joining slot that is not ready gets its existing seed delta.
+    ++g_opCounter;
+    RememberRename({rename.target.hash, newHash});
+    MR::AppendStateHash(packet, newHash);
+    if (s.SendReliable(coop::net::ReliableKind::MeadowRenameState, packet.bytes.data(), packet.size))
+        ++g_cRenamesSent;
+    UE_LOGI("meadow_db: accepted rename from slot %u (old=%016llx)", static_cast<unsigned>(requester),
+            static_cast<unsigned long long>(rename.target.hash));
+    NotifyApplied();
+    return true;
+}
+
+sg::Verdict OnRenamePre(const sg::Call& call) {
+    auto* s = RunningSession();
+    if (!s || (!IsHost() && !s->connected()) || g_applyDepth > 0)
+        return sg::Verdict::Run;
+    std::vector<uint64_t> order;
+    MR::Rename rename;
+    int32_t index = -1;
+    if (Parking() || !MS::ReadRenameDraft(call.object, index, rename.name) || !ReadOrder(order) ||
+        index < 0 || static_cast<size_t>(index) >= order.size()) {
+        UE_LOGI("meadow_db: rename conflict (the selected slot is no longer current)");
+        return sg::Verdict::Cancel;
+    }
+    rename.target.hash = order[static_cast<size_t>(index)];
+    for (int32_t i = 0; i < static_cast<int32_t>(order.size()); ++i) {
+        if (order[static_cast<size_t>(i)] != rename.target.hash) continue;
+        ++rename.target.count;
+        if (i < index) ++rename.target.ordinal;
+    }
+
+    MR::Packet packet;
+    if (!MR::Encode(rename.target, rename.name, packet)) {
+        UE_LOGI("meadow_db: rename text did not fit the signal name format");
+        return sg::Verdict::Cancel;
+    }
+    const bool accepted = IsHost()
+        ? CommitHostRename(*s, rename, packet, 0, order)
+        : CanSend() && s->SendReliable(coop::net::ReliableKind::MeadowRenameRequest,
+                                      packet.bytes.data(), packet.size);
+    if (accepted) MS::CloseRenameWindow(call.object);
+    return sg::Verdict::Cancel;
+}
+
+void QueueRepair(const MR::RepairKey& key) {
+    if (!MR::ValidRepairKey(key) || g_repairs.size() >= kRepairQueueLimit) return;
+    for (const Repair& repair : g_repairs)
+        if (repair.key == key) return;
+    g_repairs.push_back({key});
+}
+
+void ApplyRenameState(const MR::Rename& rename) {
+    const MR::RepairKey key{rename.target.hash, rename.newHash};
+    RememberRename(key);
+    std::vector<uint64_t> order;
+    uint64_t newHash = 0;
+    const RenameResult result = ReadOrder(order) ? ApplyRename(rename, order, newHash) : RenameResult::Conflict;
+    if (result == RenameResult::Applied) {
+        NotifyApplied();
+    } else if (result == RenameResult::Conflict) {
+        QueueRepair(key);
+        UE_LOGI("meadow_db: canonical rename needs repair (old=%016llx)",
+                static_cast<unsigned long long>(rename.target.hash));
+    }
+}
+
+void PollRepair(coop::net::Session* s, Clock::time_point now) {
+    if (g_repairs.empty() || !s->connected() || !CanSend() || !g_pending.empty()) return;
+    if (Parking() || g_repairs.empty()) return;
+    Repair& repair = g_repairs.front();
+    if (now < repair.retryAt) return;
+    if (repair.attempts == 6) {
+        UE_LOGW("meadow_db: canonical rename repair timed out (old=%016llx)",
+                static_cast<unsigned long long>(repair.key[0]));
+        g_repairs.pop_front();
+        return;
+    }
+    const uint32_t ticket = g_nextSeq++;
+    const auto blob = MR::EncodeRepairKey(repair.key);
+    if (!coop::blob_chunks::SendBlobToSlot(s, 0, coop::net::ReliableKind::MeadowRepairRequest, ticket, blob))
+        return;
+    repair.ticket = ticket;
+    repair.opAt = g_opCounter;
+    repair.retryAt = now + kRepairRetry;
+    ++repair.attempts;
+}
+
+void ReplyToRepair(coop::net::Session* s, uint8_t slot, uint32_t ticket, const MR::RepairKey& key) {
+    const auto now = Clock::now();
+    if (now < g_repairReplyAt[slot] || Parking() || !g_pending.empty() ||
+        std::none_of(g_recentRenames.begin(), g_recentRenames.end(),
+                     [&key](const RecentRename& rename) { return rename.key == key; }))
+        return;
+    std::vector<uint64_t> order;
+    if (!ReadOrder(order)) return;
+    MR::RepairState state;
+    state.key = key;
+    state.ticket = ticket;
+    std::array<SD::Row, 2> rows;
+    for (size_t i = 0; i < key.size(); ++i) {
+        const auto first = std::find(order.begin(), order.end(), key[i]);
+        if (first == order.end()) continue;
+        state.counts[i] = static_cast<uint16_t>(std::count(first, order.end(), key[i]));
+        if (!MS::ReadRow(static_cast<int32_t>(first - order.begin()), rows[i], true)) return;
+        state.rows[i] = coop::signal_wire::Serialize(rows[i]);
+    }
+    auto blob = MR::EncodeRepairState(state);
+    // One repaired row can use the normal blob budget. If two photos exceed
+    // it, keep the renamed row's photo first and still recover both text rows.
+    for (size_t i = 0; blob.empty() && i < rows.size(); ++i) {
+        if (rows[i].image.empty()) continue;
+        rows[i].image.clear();
+        state.rows[i] = coop::signal_wire::Serialize(rows[i]);
+        blob = MR::EncodeRepairState(state);
+    }
+    if (blob.empty()) return;
+    g_repairReplyAt[slot] = now + std::chrono::milliseconds(500);
+    if (coop::blob_chunks::SendBlobToSlot(s, slot, coop::net::ReliableKind::MeadowRepairState, g_nextSeq++, blob) &&
+        !SendOrder(s, order, slot))
+        internal::OweOrderTo(slot);
+}
+
+bool AdjustRepairCount(uint64_t hash, int32_t delta, const SD::Row& row) {
+    // A native add rebuilds parts of the visible list. A repair of a large
+    // deficit resumes on a later reply instead of stalling one frame.
+    constexpr int32_t kMaxAdjustments = 32;
+    const int32_t limit = std::clamp(delta, -kMaxAdjustments, kMaxAdjustments);
+    meadow_db_park::DropDeletes(hash);
+    ApplyScope scope;
+    for (int32_t i = 0; i < limit; ++i) {
+        if (!MS::ApplyAddSignal(row)) return false;
+        ++g_shadow[hash];
+        g_orderBase.push_back(hash);
+    }
+    for (int32_t i = 0; i > limit; --i) {
+        const int32_t index = MH::IndexOf(hash);
+        if (index < 0 || !MS::ApplyRemoveSignal(index)) return false;
+        const auto shadow = g_shadow.find(hash);
+        if (shadow != g_shadow.end() && --shadow->second <= 0) g_shadow.erase(shadow);
+        EraseFirst(g_orderBase, hash);
+    }
+    return limit == delta;
+}
+
+void ApplyRepairState(const std::vector<uint8_t>& blob) {
+    if (g_repairs.empty()) return;
+    MR::RepairState state;
+    Repair& repair = g_repairs.front();
+    if (!MR::DecodeRepairState(blob, state) || state.key != repair.key || state.ticket != repair.ticket)
+        return;
+    repair.ticket = 0;
+    repair.retryAt = {};
+    // The host has seen our edits before this request in the default lane's
+    // order. Any optimistically written edit after it needs a fresh reply.
+    if (repair.opAt != g_opCounter) return;
+    std::vector<uint64_t> order;
+    if (!ReadOrder(order)) return;
+    const auto delta = MR::RepairDelta(order, state.key, state.counts);
+    std::array<SD::Row, 2> rows;
+    for (size_t i = 0; i < state.key.size(); ++i) {
+        if (delta[i] > 0 && (!coop::signal_wire::Deserialize(state.rows[i], rows[i]) ||
+                            coop::signal_wire::ContentHash(state.rows[i]) != state.key[i]))
+            return;
+    }
+    // Apply removals first to keep the native store inside its row bound.
+    bool complete = true;
+    for (size_t i = 0; i < state.key.size(); ++i)
+        if (delta[i] <= 0) complete = AdjustRepairCount(state.key[i], delta[i], rows[i]) && complete;
+    if (complete) {
+        for (size_t i = 0; i < state.key.size(); ++i)
+            if (delta[i] > 0) complete = AdjustRepairCount(state.key[i], delta[i], rows[i]) && complete;
+    }
+    if (!complete) return;
+    UE_LOGI("meadow_db: canonical rename repaired (old=%016llx)", static_cast<unsigned long long>(state.key[0]));
+    g_repairs.pop_front();
+    NotifyApplied();
+}
+
+// Retry the queued lines. Unmasked entries retry as plain broadcasts (the channel-refused
+// shape); masked entries deliver per slot to every ready slot not yet covered, since the seed
+// already served the masked ones.
+void RetryPending(coop::net::Session* s) {
+    if (!s || !s->connected() || !CanSend()) return;
+    std::vector<uint64_t> stuck;  // rows with a line still waiting ahead: their later lines wait too
+    for (auto it = g_pending.begin(); it != g_pending.end();) {
+        Pending& p = *it;
+        if ((g_debugHoldAppends && !p.isDelete) ||
+            std::find(stuck.begin(), stuck.end(), p.hash) != stuck.end()) {
+            stuck.push_back(p.hash);
+            ++it;
+            continue;
+        }
+        bool done = false;
+        if (p.excludeMask == 0) {
+            done = p.isDelete ? SendDeleteBroadcast(s, p.hash)
+                              : SendAppendBroadcast(s, p.blob);
+        } else {
+            bool allCovered = true;
+            for (int slot = 1; slot < coop::net::kMaxPeers; ++slot) {
+                const uint32_t bit = 1u << slot;
+                if ((p.excludeMask | p.sentMask) & bit) continue;
+                if (!s->IsSlotWorldReady(slot)) continue;
+                bool ok;
+                if (p.isDelete) {
+                    coop::net::ContentHashPayload cp{p.hash};
+                    ok = s->SendReliableToSlot(slot, coop::net::ReliableKind::MeadowDelete,
+                                               &cp, sizeof(cp));
+                } else {
+                    ok = coop::blob_chunks::SendBlobToSlot(
+                        s, slot, coop::net::ReliableKind::MeadowAppend, g_nextSeq++, p.blob);
+                }
+                if (ok) p.sentMask |= bit;
+                else allCovered = false;
+            }
+            done = allCovered;
+        }
+        if (done) {
+            if (p.isDelete) {
+                auto sh = g_shadow.find(p.hash);
+                if (sh != g_shadow.end() && --sh->second <= 0) g_shadow.erase(sh);
+                ++g_cDeletesSent;
+            } else {
+                ++g_shadow[p.hash];
+                ++g_cAppendsSent;
+            }
+            it = g_pending.erase(it);
+        } else {
+            stuck.push_back(p.hash);
+            ++it;
+        }
+    }
+}
+
+// Apply paths, wire to store; the shadow is updated in the same game-thread callback.
+
+void ApplyAppendBlob(const std::vector<uint8_t>& blob, uint8_t senderSlot) {
+    const uint64_t hash = coop::signal_wire::ContentHash(blob);
+    SD::Row row;
+    if (!coop::signal_wire::Deserialize(blob, row)) {
+        UE_LOGW("meadow_db: malformed row blob from slot %u -- dropped",
+                static_cast<unsigned>(senderSlot));
+        return;
+    }
+    // An outstanding delete beats the append, the race cover.
+    if (meadow_db_park::ConsumeDelete(hash)) {
+        ++g_cTombConsumed;
+        UE_LOGI("meadow_db: append from slot %u consumed by an outstanding delete "
+                "(hash %016llx)", static_cast<unsigned>(senderSlot),
+                static_cast<unsigned long long>(hash));
+        return;
+    }
+    bool added;
+    {
+        ApplyScope scope;
+        added = MS::ApplyAddSignal(row);
+    }
+    if (added) {
+        ++g_shadow[hash];
+        g_orderBase.push_back(hash);  // addSignal appends at the tail on every peer
+        if (IsHost()) g_owedAll = true;  // a client's line: its author's order is not this host's to see
+        ++g_cAppendsApplied;
+        UE_LOGI("meadow_db: applied append from slot %u ('%ls' lvl %d)",
+                static_cast<unsigned>(senderSlot), row.name.c_str(), row.level);
+        LogDigest("apply-append");
+        NotifyApplied();
+    } else {
+        UE_LOGW("meadow_db: addSignal apply FAILED for slot %u ('%ls') -- row lost",
+                static_cast<unsigned>(senderSlot), row.name.c_str());
+    }
+}
+
+// True when the delete resolved and applied, the shadow decremented.
+bool ApplyDeleteByHash(uint64_t hash) {
+    if (Away()) return false;
+    const int32_t idx = MH::IndexOf(hash);
+    if (idx < 0) return false;
+    bool removed;
+    {
+        ApplyScope scope;
+        removed = MS::ApplyRemoveSignal(idx);
+    }
+    if (!removed) return false;
+    auto it = g_shadow.find(hash);
+    if (it != g_shadow.end() && --it->second <= 0) g_shadow.erase(it);
+    EraseFirst(g_orderBase, hash);  // the first row of that content, as every receiver takes it
+    if (IsHost()) g_owedAll = true;  // a client's line: its author's order is not this host's to see
+    ++g_cDeletesApplied;
+    UE_LOGI("meadow_db: applied delete (row %d, hash %016llx)",
+            idx, static_cast<unsigned long long>(hash));
+    LogDigest("apply-delete");
+    NotifyApplied();
+    return true;
+}
+
+// Apply an order line: permute the rows to the target sequence and run the game's own list
+// rebuild. Clients accept host lines only; the host applies any peer's line last-writer-wins
+// and broadcasts its canonical (echo-proof: the baseline updates in the same callback).
+void ApplyOrderBlob(const std::vector<uint8_t>& blob, uint8_t senderSlot) {
+    std::vector<uint64_t> tgt;
+    if (!MH::ParseOrderBlob(blob, tgt)) {
+        UE_LOGW("meadow_db: malformed order blob from slot %u -- dropped",
+                static_cast<unsigned>(senderSlot));
+        return;
+    }
+    const bool host = IsHost();
+    if (!host && senderSlot != 0) {
+        UE_LOGW("meadow_db: non-host order line from slot %u dropped (host-canonical lane)",
+                static_cast<unsigned>(senderSlot));
+        return;
+    }
+    std::map<uint64_t, int32_t> cur;
+    std::vector<uint64_t> seq;
+    if (!MH::HashStore(cur, &seq)) return;
+    const int32_t n = static_cast<int32_t>(seq.size());
+    // In-flight appends the target does not list yet keep their relative order at the tail.
+    const std::vector<int32_t> perm = MH::PermutationTo(seq, tgt);
+    bool identity = true;
+    for (int32_t i = 0; i < n; ++i)
+        if (perm[static_cast<size_t>(i)] != i) { identity = false; break; }
+    if (!identity) {
+        {
+            ApplyScope scope;
+            if (!MS::ReorderRows(perm.data(), n)) {
+                UE_LOGW("meadow_db: order permute failed (n=%d) -- dropped", n);
+                return;
+            }
+            MS::ApplyGenSignalList();
+        }
+        std::vector<uint64_t> ns;
+        ns.reserve(static_cast<size_t>(n));
+        for (int32_t i = 0; i < n; ++i)
+            ns.push_back(seq[static_cast<size_t>(perm[static_cast<size_t>(i)])]);
+        seq.swap(ns);
+        ++g_cOrderApplied;
+        UE_LOGI("meadow_db: applied order from slot %u (n=%d)",
+                static_cast<unsigned>(senderSlot), n);
+        NotifyApplied();
+    }
+    if (host && senderSlot != 0) {
+        // The canonical back to everyone, so the author sees its state confirmed. The same FIFO
+        // guard as a writer's order: never broadcast an order that references a still-pending
+        // append or delete.
+        auto* s = g_session.load(std::memory_order_acquire);
+        const bool ok = (s && s->connected())
+                            ? (g_pending.empty() && SendOrder(s, seq, -1))
+                            : true;
+        if (ok) {
+            g_orderBase = seq;
+            g_orderPending = false;
+            g_owedAll = false;
+            ++g_cCanonicalSent;
+        } else {
+            g_owedAll = true;  // the retry sends it once no line waits
+            g_orderPending = true;
+        }
+    } else {
+        g_orderBase = seq;
+        g_orderPending = false;
+    }
+}
+
+// A delete that found no row waits in the pen for its row's append (the pen says a refusal).
+void DeleteOrHold(uint64_t hash, uint8_t senderSlot) {
+    if (ApplyDeleteByHash(hash)) return;
+    if (RecentlyDisplaced(hash)) {
+        UE_LOGI("meadow_db: stale delete crossed canonical rename (old=%016llx)",
+                static_cast<unsigned long long>(hash));
+        return;
+    }
+    meadow_db_park::HoldDelete(hash, senderSlot, Clock::now());
+}
+
+// A parked line back to its apply, in the order it came; false while the database is still away.
+bool ReplayParked(meadow_db_park::Kind kind, const std::vector<uint8_t>& blob, uint64_t hash, uint8_t senderSlot) {
+    if (Away()) return false;
+    switch (kind) {
+    case meadow_db_park::Kind::Append: ApplyAppendBlob(blob, senderSlot); break;
+    case meadow_db_park::Kind::Delete: DeleteOrHold(hash, senderSlot); break;
+    case meadow_db_park::Kind::Order:  ApplyOrderBlob(blob, senderSlot); break;
+    case meadow_db_park::Kind::Rename: {
+        MR::Rename rename;
+        if (MR::DecodeState(blob.data(), blob.size(), rename)) ApplyRenameState(rename);
+        break;
+    }
+    case meadow_db_park::Kind::Repair: ApplyRepairState(blob); break;
+    }
+    return true;
+}
+
+void LogTotals(Clock::time_point now) {
+    if (now < g_nextStats) return;
+    g_nextStats = now + std::chrono::seconds(60);
+    if (!(g_cAppendsSent || g_cDeletesSent || g_cAppendsApplied || g_cDeletesApplied || g_cTombConsumed ||
+          g_cSeedLines || g_cOrderSent || g_cOrderApplied || g_cCanonicalSent || g_cRenamesSent || !g_pending.empty()))
+        return;
+    UE_LOGI("meadow_db: session totals sent=%llu/%llu applied=%llu/%llu "
+            "order=%llu/%llu canonical=%llu renames=%llu tombConsumed=%llu seed=%llu pending=%zu tombs=%zu",
+            static_cast<unsigned long long>(g_cAppendsSent),
+            static_cast<unsigned long long>(g_cDeletesSent),
+            static_cast<unsigned long long>(g_cAppendsApplied),
+            static_cast<unsigned long long>(g_cDeletesApplied),
+            static_cast<unsigned long long>(g_cOrderSent),
+            static_cast<unsigned long long>(g_cOrderApplied),
+            static_cast<unsigned long long>(g_cCanonicalSent),
+            static_cast<unsigned long long>(g_cRenamesSent),
+            static_cast<unsigned long long>(g_cTombConsumed),
+            static_cast<unsigned long long>(g_cSeedLines),
+            g_pending.size(), meadow_db_park::HeldDeletes());
+}
+
+}  // namespace
+
+// Entry points.
+
+void Install(coop::net::Session* session) {
+    g_session.store(session, std::memory_order_release);
+    meadow_db_writers::Watch(&OnWriterPre, &OnWriterPost, &OnRenamePre);
+}
+
+void Tick() {
+    auto* s = g_session.load(std::memory_order_acquire);
+    if (!s || !s->running()) return;
+    if (!g_writersSettled) g_writersSettled = meadow_db_writers::Settle();
+    const auto now = Clock::now();
+    LogTotals(now);
+    // Lines that waited for the database go back, in order, once it is here again, a bounded few a tick.
+    // A held delete's append may be among them, or still on its way, so the held deletes keep no clock while
+    // anything is parked or the database is away, and get a full hold again when it is back. Away() is read
+    // only while one of the two waits.
+    if (meadow_db_park::Parked() > 0 || meadow_db_park::HeldDeletes() > 0 || internal::HasOwedSeeds()) {
+        const bool away = Away();
+        // A seed owed while the database was away runs before the drain, from the database as the pen left it.
+        if (!away && internal::HasOwedSeeds()) internal::RunOwedSeeds();
+        if (meadow_db_park::Parked() > 0 && !away) {
+            g_drained += meadow_db_park::Drain(&ReplayParked, kDrainPerTick);
+            if (meadow_db_park::Parked() == 0) {
+                g_awaySaid = false;
+                UE_LOGI("meadow_db: the database is back -- %zu waiting line(s) applied in their order", g_drained);
+                g_drained = 0;
+            }
+        }
+        const bool parking = away || meadow_db_park::Parked() > 0;
+        if (g_wasParking && !parking) meadow_db_park::RestampDeletes(now);
+        g_wasParking = parking;
+    } else {
+        g_wasParking = false;
+    }
+    // The retries -- a line whose send failed or waits for this client's world-ready, a delete that
+    // came before its row, an order held behind them, a row's chunks in flight -- once a second, and
+    // only while one of them waits.
+    if (g_pending.empty() && meadow_db_park::HeldDeletes() == 0 && !g_orderPending && !g_owedAll && !g_owedSlots &&
+        g_assembler.Idle() && g_orderAsm.Idle() && g_repairAsm.Idle() && g_repairs.empty())
+        return;
+    if (now < g_nextRetry) return;
+    g_nextRetry = now + kRetryInterval;
+    g_assembler.Sweep(now, kAssemblyTTL);
+    g_orderAsm.Sweep(now, kAssemblyTTL);
+    g_repairAsm.Sweep(now, kAssemblyTTL);
+    if (!g_wasParking) meadow_db_park::ExpireDeletes(now);
+    if (!EnsurePrimed()) return;
+    meadow_db_park::RetryDeletes(&ApplyDeleteByHash);
+    RetryPending(s);
+    PollRepair(s, now);
+    if ((g_orderPending || g_owedAll || g_owedSlots) && g_pending.empty() && meadow_db_park::Parked() == 0) {
+        std::map<uint64_t, int32_t> cur;
+        std::vector<uint64_t> seq;
+        if (MH::HashStore(cur, &seq)) {
+            SendOrderIfDiffers(s, seq);
+            SendOwedOrders(s, seq);
+        }
+    }
+}
+
+void OnAppendChunk(const coop::net::BlobChunkPayload& p, uint8_t senderSlot) {
+    if (senderSlot >= coop::net::kMaxPeers) return;
+    std::vector<uint8_t> blob;
+    if (!g_assembler.OnChunk(p, senderSlot, blob)) return;
+    if (Parking()) {
+        const uint64_t hash = coop::signal_wire::ContentHash(blob);
+        ParkLine(meadow_db_park::Kind::Append, std::move(blob), hash, senderSlot);
+    } else {
+        ApplyAppendBlob(blob, senderSlot);
+    }
+}
+
+void OnDelete(const coop::net::ContentHashPayload& p, uint8_t senderSlot) {
+    if (senderSlot >= coop::net::kMaxPeers) return;
+    if (p.contentHash == 0) return;
+    if (Parking()) ParkLine(meadow_db_park::Kind::Delete, {}, p.contentHash, senderSlot);
+    else DeleteOrHold(p.contentHash, senderSlot);
+}
+
+void OnOrderChunk(const coop::net::BlobChunkPayload& p, uint8_t senderSlot) {
+    if (senderSlot >= coop::net::kMaxPeers) return;
+    std::vector<uint8_t> blob;
+    if (!g_orderAsm.OnChunk(p, senderSlot, blob)) return;
+    // A client's line waits only when it can apply: the host's (a client drops any other).
+    if ((IsHost() || senderSlot == 0) && Parking())
+        ParkLine(meadow_db_park::Kind::Order, std::move(blob), 0, senderSlot);
+    else
+        ApplyOrderBlob(blob, senderSlot);
+}
+
+void OnRenameMessage(const uint8_t* data, size_t size, uint8_t senderSlot, bool isState) {
+    auto* s = RunningSession();
+    if (!s || (isState ? (IsHost() || senderSlot != 0)
+                       : (!IsHost() || !senderSlot || senderSlot >= coop::net::kMaxPeers ||
+                          !s->IsSlotWorldReady(senderSlot))))
+        return;
+    MR::Rename rename;
+    if (!(isState ? MR::DecodeState(data, size, rename) : MR::Decode(data, size, rename))) return;
+    if (isState) {
+        if (Parking()) ParkLine(meadow_db_park::Kind::Rename, {data, data + size}, 0, senderSlot);
+        else ApplyRenameState(rename);
+        return;
+    }
+    if (coop::camera_toggle_intent::JudgeScreenReach(*s, senderSlot) != coop::element::IntentOutcome::Ok)
+        return;
+    const uint8_t holder = coop::device_occupancy::HolderOf(L"laptop");
+    if (holder != 0xFF && holder != senderSlot) {
+        UE_LOGI("meadow_db: rename conflict from slot %u (laptop occupied)", static_cast<unsigned>(senderSlot));
+        return;
+    }
+    std::vector<uint64_t> order;
+    MR::Packet packet;
+    if (!Parking() && ReadOrder(order) && MR::Encode(rename.target, rename.name, packet))
+        CommitHostRename(*s, rename, packet, senderSlot, order);
+}
+
+void OnRepairChunk(const coop::net::BlobChunkPayload& p, uint8_t senderSlot, bool isState) {
+    auto* s = RunningSession();
+    if (!s) return;
+    if (isState) {
+        if (IsHost() || senderSlot != 0 || g_repairs.empty()) return;
+        std::vector<uint8_t> blob;
+        if (!g_repairAsm.OnChunk(p, senderSlot, blob)) return;
+        if (Parking()) ParkLine(meadow_db_park::Kind::Repair, std::move(blob), 0, senderSlot);
+        else ApplyRepairState(blob);
+        return;
+    }
+    if (!IsHost() || !senderSlot || senderSlot >= coop::net::kMaxPeers || !s->IsSlotWorldReady(senderSlot) ||
+        p.chunks != 1 || p.chunkIdx != 0 || !p.blobSeq || p.chunkLen != sizeof(MR::RepairKey))
+        return;
+    MR::RepairKey key{};
+    if (MR::DecodeRepairKey({p.data, p.chunkLen}, key)) ReplyToRepair(s, senderSlot, p.blobSeq, key);
+}
+
+SentCounts SentLines() {
+    return {g_cAppendsSent, g_cDeletesSent, g_cOrderSent, g_cCanonicalSent, g_cRenamesSent};
+}
+
+void DebugHoldAppends(bool hold) {
+    g_debugHoldAppends = hold;
+}
+
+void DebugAway(bool away) {
+    g_debugAway = away;
+}
+
+bool ParkedRow(uint64_t hash) {
+    return meadow_db_park::ParkedAppend(hash);
+}
+
+bool OwesCanonical() {
+    return g_owedAll;
+}
+
+void SetApplyObserver(ApplyObserver fn) {
+    g_applyObserver = fn;
+}
+
+void OnDisconnect() {
+    g_assembler.Clear();
+    g_orderAsm.Clear();
+    g_repairAsm.Clear();
+    g_repairs.clear();
+    g_recentRenames.clear();
+    g_repairReplyAt.fill({});
+    g_shadow.clear();
+    g_pending.clear();
+    meadow_db_park::Clear();
+    g_orderBase.clear();
+    g_orderPending = false;
+    g_owedAll = false;
+    g_owedSlots = 0;
+    g_debugHoldAppends = false;
+    g_debugAway = false;
+    g_awaySaid = false;
+    g_wasParking = false;
+    g_drained = 0;
+    internal::ResetJoinSeeds();
+    g_primed = false;
+    g_primeMissed = false;
+    g_primeCount = 0;
+    g_primedIn.Reset();
+    g_nextSeq = 1;
+    g_nextRetry = {};
+    g_opCounter = 0;
+    g_cAppendsSent = g_cDeletesSent = g_cAppendsApplied = g_cDeletesApplied = 0;
+    g_cTombConsumed = g_cSeedLines = 0;
+    g_cOrderSent = g_cOrderApplied = g_cCanonicalSent = g_cRenamesSent = 0;
+}
+
+namespace internal {
+
+std::vector<Pending>& Waiting() { return g_pending; }
+uint64_t OpCounter() { return g_opCounter; }
+coop::net::Session* SessionPtr() { return g_session.load(std::memory_order_acquire); }
+
+bool IsHost() {
+    auto* s = g_session.load(std::memory_order_acquire);
+    return s && s->role() == coop::net::Role::Host;
+}
+
+uint32_t NextSeq() { return g_nextSeq++; }
+
+bool SendOrder(coop::net::Session* s, const std::vector<uint64_t>& seq, int toSlot) {
+    const std::vector<uint8_t> blob = MH::OrderBlob(seq);
+    if (toSlot < 0)
+        return coop::blob_chunks::SendBlob(
+            s, coop::net::ReliableKind::MeadowOrder, g_nextSeq++, blob);
+    return coop::blob_chunks::SendBlobToSlot(
+        s, toSlot, coop::net::ReliableKind::MeadowOrder, g_nextSeq++, blob);
+}
+
+void OweOrderTo(int slot) { g_owedSlots |= 1u << slot; }
+
+bool DatabaseAway() { return Away(); }
+void CountSeedLines(uint64_t n) { g_cSeedLines += n; }
+
+void ForgetSlot(uint8_t slot) {
+    g_assembler.ClearSlot(slot);
+    g_orderAsm.ClearSlot(slot);
+    g_repairReplyAt[slot] = {};
+    g_owedSlots &= ~(1u << slot);
+}
+
+}  // namespace internal
+
+}  // namespace coop::meadow_db_sync

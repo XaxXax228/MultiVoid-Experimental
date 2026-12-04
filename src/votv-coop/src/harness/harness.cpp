@@ -1,0 +1,614 @@
+// harness/harness.cpp -- the process boot (Start) and the scenario timeline: the boot-time config
+// seeds, the identity load, the dev and test probes, and the per-scenario branch that either
+// boots a story save into a session (play), stays at the native menu (menu, the shipped launch)
+// or runs an autonomous derisk. The session lifecycle lives in harness/session_runtime.cpp.
+
+#include "harness/harness.h"
+#include "harness/browser_click_arm.h"
+
+#include "harness/pump.h"
+#include "harness/session_runtime.h"
+#include "harness/world_boot.h"
+#include "coop/session/rig_ready.h"
+
+#include "harness/autotest.h"
+#include "harness/autotest_dispatch.h"
+#include "coop/config/config.h"
+#include "harness/harness_diag.h"
+#include "harness/screenshot.h"
+#include "harness/mod_environment.h"
+#include "coop/dev/freecam.h"
+#include "coop/dev/log_drill.h"  // [dev] the two-process log drill
+#include "coop/input/game_window_proc.h"
+#include "coop/input/input_owner.h"
+#include "coop/props/prop_key_index.h"  // Install, posted at boot
+#include "coop/dev/object_overlay.h"
+#include "coop/dev/ragdoll_bone_overlay.h"
+#include "coop/save/join_window_baseline.h"
+#include "coop/save/save_transfer.h"
+#include "coop/dev/spawn_menu_unlock.h"
+#include "coop/dev/spawn_npc.h"
+#include "coop/dev/world_first_check.h"
+#include "coop/session/teleport_client.h"
+#include "coop/player/players_registry.h"
+#include "coop/config/config.h"
+#include "coop/config/config_review.h"      // RunBootSweep, the settings check
+#include "coop/mod_data/legacy_note.h"      // the old-place notices, the empty-folder warning
+#include "coop/net/master_slots.h"         // the master list and the chosen slot
+#include "coop/net/peer_identity.h"        // the durable Ed25519 identity
+#include "coop/player/local_body.h"         // SetInitialSkin
+#include "coop/text/utf8_codec.h"
+#include "coop/session/session_manager.h"
+#include "coop/player/nameplate.h"
+#include "coop/player/nick_color.h"
+#include "coop/comms/peer_action_feed.h"
+#include "coop/player/roster.h"
+#include "coop/voice/voice_chat.h"
+#include "coop/net/session.h"
+#include "coop/player/puppet_drive.h"
+#include "coop/player/remote_player.h"
+#include "coop/session/server_settings_sync.h"
+#include "coop/session/shutdown.h"
+#include "l10n/l10n.h"
+#include "ui/dev_menu.h"
+#include "ui/imgui_overlay.h"
+#include "ui/console.h"
+#include "ui/server_browser.h"
+#include "ui/multiplayer_menu.h"
+#include "ui/net_stats_panel.h"
+#include "ui/fonts.h"
+#include "ui/scale.h"
+#include "coop/dev/menu_proceed.h"
+#include "coop/dev/save_probe.h"
+#include "coop/dev/native_ui_probe.h"
+#include "ue_wrap/core/call.h"
+#include "ue_wrap/engine/engine.h"
+#include "ue_wrap/core/game_thread.h"
+#include "ue_wrap/core/log.h"
+#include "ue_wrap/core/paths.h"  // ModDataDir, named at boot
+#include "ue_wrap/actors/prop.h"
+#include "ue_wrap/actors/puppet.h"
+#include "ue_wrap/core/reflection.h"
+#include "ue_wrap/core/sdk_profile.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cwctype>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace harness {
+namespace {
+
+namespace P = ue_wrap::profile;
+namespace R = ue_wrap::reflection;
+namespace GT = ue_wrap::game_thread;
+
+namespace cfg = coop::config;
+
+// The diagnostic dumps (Report, DumpComponents, DumpLiveWidgets, DumpParams) live in
+// harness/harness_diag.cpp, in scope here unqualified.
+using namespace harness::diag;
+
+// Posts a task to the game thread.
+void Post(GT::Task t) { GT::Post(std::move(t)); }
+
+// [dev] menu_autoload's worker: the menu launch's load, off the timeline thread so the play loop
+// runs through it. It ends on the world, not on a budget -- BootStorySaveBlocking polls until the
+// engine takes the open or its own ~120 s cap expires, and the milestone is only said on success.
+DWORD WINAPI MenuAutoloadThread(LPVOID) {
+    if (world_boot::BootStorySaveBlocking())
+        coop::rig_ready::Say("solo-world");
+    else
+        UE_LOGW("harness: [dev] menu_autoload never reached gameplay");
+    return 0;
+}
+
+// The background timeline: sleeps for pacing, and every engine touch is posted to the game
+// thread.
+DWORD WINAPI TimelineThread(LPVOID param) {
+    const std::string scenario = *static_cast<std::string*>(param);
+    delete static_cast<std::string*>(param);
+
+    UE_LOGI("harness: timeline start, scenario='%s'", scenario.c_str());
+
+    // A fresh install seeds the multivoid.ini skeleton before anything reads or writes the file
+    // this launch: absent-only, atomic.
+    cfg::EnsureIniSkeleton();
+    // The mod's data folder, said once: missing (a session on defaults that saves nothing), and the
+    // ini or its example left beside the exe by an older build, which nothing reads now. After the
+    // seeder, so none of its early returns skips them.
+    coop::legacy_note::WarnIfNoDataFolder();
+    coop::legacy_note::Once(coop::legacy_note::LegacyFile::Ini, L"multivoid.ini");
+    coop::legacy_note::Once(coop::legacy_note::LegacyFile::IniExample, L"multivoid.ini.example");
+    // multivoid.ini.example regenerates in the mod's folder, every key with its description, default and
+    // env twin; deterministic, compare-first, fail-soft, and never read back.
+    cfg::GenerateExampleCatalog();
+    // Stored values a shipped bug wrote are retired (config.h): exact-match, one-shot, and before
+    // anything reads the rows it touches.
+    cfg::MigrateRetiredIniValues();
+    // Every row a layer supplied, with the value as resolved and the layer that won. It runs
+    // after the skeleton, the catalog and the retirement above, so it reports the file those left
+    // behind; a drill waits on it to prove the run is measuring the configuration it asked for.
+    cfg::ReportEffectiveConfig();
+    // The master list and the chosen slot, read from the file the steps above left (every master
+    // contact reads them), before any browser action can fire.
+    coop::net::master_slots::Init();
+    // The local nickname from config (the env twin, the ini, the registry default), so the browser
+    // shows the current name; the browser value wins at session start.
+    {
+        // session_manager holds UTF-8 (the browser's InputText writes it), so the seed encodes
+        // rather than narrows: a narrowing loop here once turned a Cyrillic name into question
+        // marks before the sanitiser or the wire saw it, and every downstream fix looked as if it
+        // had not worked.
+        coop::session_manager::SetNickname(coop::text::ToUtf8(cfg::ReadNickname()));
+    }
+    // The binding that decides whether a key file is this machine's, checked on pinned vectors before
+    // the key is read (coop/net/peer_identity.h): pure, microseconds, impossible to switch off.
+    coop::net::peer_identity::RunBindingSelftest();
+    // Which data layout these bytes keep and where the mod's data folder is: the line a rig run reads
+    // to know the bytes it is measuring (dl2: everything the mod keeps for itself is in the mod folder;
+    // beside the exe stay the logs, the reports and what a player authors).
+    UE_LOGI("data: layout dl2, folder %ls", ue_wrap::paths::ModDataDir().empty()
+                                              ? L"(none)" : ue_wrap::paths::ModDataDir().c_str());
+    // The durable player identity: an Ed25519 keypair whose public key is the network identity and
+    // whose 32-character guid (the key of the host-side inventory) is derived from it, replacing an
+    // ini value the peer chose for itself and every host believed (coop/net/peer_identity.h).
+    // Loaded at boot, so a failure is visible before any session.
+    if (!coop::net::peer_identity::Load()) {
+        UE_LOGE("harness: no durable identity could be established -- coop sessions "
+                "will refuse to start (see the peer_identity log line above)");
+    }
+    // The persisted body skin; local_body owns it and the Join reads it from there.
+    coop::local_body::SetInitialSkin(cfg::ReadPlayerSkin());
+    // The boot file-versus-schema sweep, after the mints above so the post-mint file is what is
+    // reviewed; it arms the settings-check panel at the main menu and never rewrites.
+    coop::config_review::RunBootSweep();
+
+    // The census of the other mods in this process, logged and never raised to the player:
+    // file-system reads, posted so a slow disk cannot stall the boot thread. Above the scenario
+    // branch, since every scenario reaches this line; inside the autotest branch it never ran for a
+    // real player, and its own verification could not see that.
+    Post([] { harness::mod_environment::Run(); });
+
+    // The lobby heartbeat's sources (the player count, the players' links), here for the same reason:
+    // the scenarios that announce a lobby do not agree on where, and an install in any one of them is
+    // missed by the others. Ordered before every announce site, so the heartbeat worker never reads a
+    // pointer before it is written.
+    session_runtime::InstallLobbyHeartbeatSources();
+    // The test variables that do what a click in the multiplayer menu does fire here, once what a click
+    // finds ready is: the master list, the nickname seed and the identity above.
+    browser_click_arm::FireFromEnv();
+
+    // [dev] two processes of one install keep separate logs (log_drill=1): files only, on every boot path.
+    coop::dev::log_drill::RunOnce();
+    const bool storyBoot = (scenario == "play");
+    const bool menuMode  = (scenario == "menu");
+    if (storyBoot) {
+        // Widgets sampled across the first seconds, catching the OMEGA warning gate before gameplay
+        // opens: an autotest diagnostic that logs thousands of lines and saturates the task pump,
+        // so never on the native menu path (it delayed the menu by 20 s once).
+        for (int k = 0; k < 7; ++k) {  // about 2.8 s of coverage
+            Post([k] { UE_LOGI("widgets: == intro dump pass %d ==", k); DumpLiveWidgets(); });
+            ::Sleep(400);
+        }
+    } else if (menuMode) {
+        ::Sleep(1500);  // the native menu boot: a brief settle, then RunPlayLoop
+    } else {
+        ::Sleep(8000);  // the other scenarios: let the engine init
+    }
+    Post([] { Report("menu"); });
+    // The param-offset validator (scenario paramdump): a UFunction's property layout, to check
+    // against the known signature on a new function or game build.
+    if (scenario == "paramdump") {
+        Post([] {
+            DumpParams(L"Actor", L"K2_SetActorLocation");
+            DumpParams(L"GameplayStatics", L"BeginDeferredActorSpawnFromClass");
+            DumpParams(L"GameplayStatics", L"FinishSpawningActor");
+        });
+    }
+
+    const bool wantGameplay = (scenario == "newgame" || scenario == "orphan" ||
+                               scenario == "skin" || scenario == "show" ||
+                               scenario == "play");
+    // The autonomous scenarios boot to the menu, then `open` gameplay and wait; the story-boot
+    // scenario loads through LoadStorySave in its own branch.
+    if (wantGameplay && !storyBoot) {
+        ::Sleep(4000);
+        Post([] {
+            UE_LOGI("harness: skip-to-gameplay (open %ls)", P::name::GameplayLevel);
+            std::wstring cmd = L"open ";
+            cmd += P::name::GameplayLevel;
+            ue_wrap::engine::ExecuteConsoleCommand(cmd.c_str());
+        });
+        ::Sleep(25000);  // the level load and BeginPlay
+        Post([] { Report("post-load"); });
+    }
+    // No in-game HighResShot: its toast distracts a hands-on tester; autonomous captures use the
+    // external window capture.
+
+    if (scenario == "orphan") {
+        // The orphan derisk: spawn a second mainPlayer_C through our own call path, confirm the
+        // count goes from one to two, drive it by absolute teleport, then soak.
+        ::Sleep(2000);
+        Post([] { Report("pre-spawn"); });
+        Post([] {
+            UE_LOGI("harness: === spawn coop::RemotePlayer (2nd mainPlayer_C) ===");
+            coop::puppet_drive::Puppet(1).Spawn();
+        });
+        ::Sleep(2000);
+        Post([] { Report("post-spawn"); });
+        Post([] {
+            if (coop::puppet_drive::Puppet(1).valid()) {
+                ue_wrap::FVector p{};
+                const bool pRead = coop::puppet_drive::Puppet(1).TryGetLocation(p);
+                UE_LOGI("harness: orphan post-spawn pos=(%.0f,%.0f,%.0f)%s", p.X, p.Y, p.Z, pRead ? "" : " (unread)");
+            }
+        });
+
+        // The pose drive: the orphan teleported in +X steps, read back each time.
+        for (int i = 1; i <= 5; ++i) {
+            ::Sleep(3000);
+            Post([i] {
+                if (!coop::puppet_drive::Puppet(1).valid()) { UE_LOGW("harness: drive %d -- no orphan", i); return; }
+                ue_wrap::FVector p{};
+                if (!coop::puppet_drive::Puppet(1).TryGetLocation(p)) {
+                    UE_LOGW("harness: drive %d -- the orphan's location could not be read", i);
+                    return;
+                }
+                p.X += 150.f;
+                const bool ok = coop::puppet_drive::Puppet(1).SetLocation(p);
+                ue_wrap::FVector got{};
+                const bool gotRead = coop::puppet_drive::Puppet(1).TryGetLocation(got);
+                UE_LOGI("harness: drive step %d set X=%.0f ok=%d -> read (%.0f,%.0f,%.0f)%s",
+                        i, p.X, ok, got.X, got.Y, got.Z, gotRead ? "" : " (unread)");
+            });
+        }
+
+        ::Sleep(5000);
+        Post([] { Report("post-drive soak"); });
+        UE_LOGI("harness: ==== AUTONOMOUS ORPHAN TIMELINE DONE ====");
+    } else if (scenario == "play") {
+        // The hands-on test, in story mode. The net role first: an env client no longer boots its
+        // own world but takes the same save-transfer join as the browser (connect at the menu,
+        // download the host's save, load that world); the host and a solo run auto-load their story
+        // save here.
+        bool netEnabled = false;
+        const coop::net::Config netCfg = cfg::ReadNetConfig(netEnabled);
+        const bool saveTransferClient =
+            netEnabled && netCfg.role == coop::net::Role::Client;
+        // [dev] client_world_first: such a client first stands in a world of its own, then joins
+        // from inside it; the boot fact below stays false, so its join is the menu join. A world
+        // that never came up ends the run by name: its join would start at the menu and pass
+        // without ever starting inside a world.
+        const bool worldFirst = saveTransferClient &&
+                                coop::config::ResolveFlag(::coop::config_registry::rows::client_world_first);
+        if (!saveTransferClient || worldFirst) {
+            const bool booted = world_boot::BootStorySaveBlocking();
+            if (worldFirst && !booted)
+                UE_LOGE("harness: client_world_first found no world of its own to stand in -- FAIL");
+            if (worldFirst && booted) Post([] { coop::dev::world_first_check::Arm(); });
+        }
+        // With a configured net role the puppet is network-driven and our pose is sent; otherwise
+        // the puppet is a static local one.
+        if (netEnabled) {
+            // The autotest positioning, shared by both arms: a host runs it before Start (the first
+            // pose packet already carries the pose); a save-transfer client would run it after its
+            // world exists.
+            auto runAutotestTeleport = [&] {
+            // With VOTVCOOP_AUTOTEST_X/Y/Z (and YAW, PITCH) set, the local pawn is placed and aimed
+            // at the role-specific pose so each test instance's screenshot sees the other's puppet;
+            // once, post-load, before the session starts.
+            const std::string xs = cfg::ReadEnv("VOTVCOOP_AUTOTEST_X");
+            const std::string ys = cfg::ReadEnv("VOTVCOOP_AUTOTEST_Y");
+            const std::string zs = cfg::ReadEnv("VOTVCOOP_AUTOTEST_Z");
+            if (!xs.empty() && !ys.empty() && !zs.empty()) {
+                const float ax = static_cast<float>(std::atof(xs.c_str()));
+                const float ay = static_cast<float>(std::atof(ys.c_str()));
+                const float az = static_cast<float>(std::atof(zs.c_str()));
+                const std::string yaws   = cfg::ReadEnv("VOTVCOOP_AUTOTEST_YAW");
+                const std::string pitchs = cfg::ReadEnv("VOTVCOOP_AUTOTEST_PITCH");
+                const float ayaw   = yaws.empty()   ? 0.f : static_cast<float>(std::atof(yaws.c_str()));
+                const float apitch = pitchs.empty() ? 0.f : static_cast<float>(std::atof(pitchs.c_str()));
+                // Through teleport_client::ApplyLocally, VOTV's own teleportWObackrooms, which the
+                // movement component's constraints do not undo the way they undo K2_TeleportTo. The
+                // retry loop covers the first ticks before the local player exists; once it does,
+                // the teleport sticks.
+                const ue_wrap::FVector target{ax, ay, az};
+                bool teleported = false;
+                for (int attempt = 0; attempt < 50 && !teleported; ++attempt) {
+                    auto okFlag = std::make_shared<std::atomic<int>>(0);  // 0=pending,1=ok,2=nope
+                    Post([ax, ay, az, ayaw, apitch, target, okFlag] {
+                        void* local = coop::players::Registry::Get().Local();
+                        if (!local) { okFlag->store(2); return; }
+                        coop::teleport_client::ApplyLocally({ax, ay, az, apitch, ayaw, 0.f});
+                        ue_wrap::FVector cur{};
+                        const bool curRead = ue_wrap::engine::TryGetActorLocation(local, cur);   // unread: not settled
+                        const float dx = cur.X - target.X, dy = cur.Y - target.Y, dz = cur.Z - target.Z;
+                        const bool ok = curRead && std::fabs(dx) < 200.f && std::fabs(dy) < 200.f && std::fabs(dz) < 200.f;
+                        okFlag->store(ok ? 1 : 2);
+                    });
+                    while (okFlag->load() == 0) ::Sleep(2);
+                    teleported = (okFlag->load() == 1);
+                    if (!teleported) ::Sleep(100);
+                }
+                Post([ax, ay, az, ayaw, apitch, teleported] {
+                    void* local = coop::players::Registry::Get().Local();
+                    ue_wrap::FVector cur{};
+                    const bool curRead = local && ue_wrap::engine::TryGetActorLocation(local, cur);
+                    UE_LOGI("autotest teleport: target=(%.0f,%.0f,%.0f) yaw=%.1f pitch=%.1f "
+                            "-> actual=(%.0f,%.0f,%.0f)%s settled=%d",
+                            ax, ay, az, ayaw, apitch, cur.X, cur.Y, cur.Z, curRead ? "" : " (unread)",
+                            teleported ? 1 : 0);
+                });
+                ::Sleep(100);
+            }
+            };  // runAutotestTeleport
+            // A client never teleports to a fixed checkpoint: net_pump places it itself at its
+            // first body of the session (TakeJoinPlacement: the profile's pose, the start point,
+            // or the host's position under join_at_host).
+            if (!saveTransferClient) {
+                runAutotestTeleport();
+                session_runtime::StartCoopSession(netCfg);
+                if (netCfg.role == coop::net::Role::Host) {
+                    // The env host is a real master-announced game, hidden from the public list
+                    // (the heartbeat live, joiners direct-connect by address, the test lobby never
+                    // in the browser); best effort.
+                    std::string w = cfg::ResolveString(coop::config_registry::rows::save);
+                    coop::session_manager::AnnounceEnvHostHidden(
+                        coop::session_manager::Nickname() + "'s game", w);
+                }
+            } else {
+                // The env client goes through the same session_manager door as the browser: the
+                // connect raises the join cover and queues the start, and RunPlayLoop (entered with
+                // not booted into gameplay) drains it through the one menu-mode join branch. It dials
+                // the way its topology says: unconditionally direct, a P2P client silently
+                // connected over IP, and the P2P smoke proved only the host half.
+                if (netCfg.topology == coop::net::Topology::P2P) {
+                    if (!coop::session_manager::ConnectP2PDirect(netCfg.hostIdentity,
+                                                                 netCfg)) {
+                        UE_LOGW("harness: env P2P connect to '%s' rejected",
+                                netCfg.hostIdentity.c_str());
+                    }
+                } else {
+                    char hostPort[64];
+                    std::snprintf(hostPort, sizeof(hostPort), "%s:%u",
+                                  netCfg.peerIp.empty() ? "127.0.0.1" : netCfg.peerIp.c_str(),
+                                  static_cast<unsigned>(netCfg.port));
+                    if (!coop::session_manager::ConnectDirect(hostPort)) {
+                        UE_LOGW("harness: env ConnectDirect('%s') rejected",
+                                ue_wrap::log::Addr(hostPort).c_str());
+                    }
+                }
+            }
+
+        } else if (coop::config::ResolveFlag(::coop::config_registry::rows::static_2nd_player)) {
+            // An opt-in dev aid ([dev] static_2nd_player=1): a static slot-1 puppet for solo visual
+            // tests. Off by default: it would collide with a browser-hosted session's slot-1
+            // network puppet (pose-driven but never in the roster), and a solo game should show no
+            // phantom player.
+            session_runtime::SpawnSecondPlayerWhenReady();
+        }
+
+        // The autotest dispatch: each VOTVCOOP_RUN_*_TEST worker whose env flag is set (each
+        // self-gates on role). Outside the net-role branch: inside it, an env-gated test could run
+        // only in a launch with a session, and the routines documented as solo (the menu-travel
+        // probe, the ragdoll spawn probe, the death instrument that must run sessionless) were
+        // silently unreachable, reporting INCONCLUSIVE with no line saying why.
+        harness::autotest::SpawnEnvGatedTests(netCfg.role);
+
+        UE_LOGI("harness: ==== PLAY READY ====");
+        ue_wrap::log::Flush();  // the boot sequence lands on disk
+        // The one play loop, env- or browser-driven. A host or solo run booted straight into
+        // gameplay; a save-transfer client is at the menu, and its queued connect must hit the
+        // menu-mode branch.
+        session_runtime::RunPlayLoop(/*bootedIntoGameplay=*/!saveTransferClient);
+    } else if (scenario == "show") {
+        // The autonomous visual confirm: spawn the puppet in front, hold idle, then drive a walk
+        // speed to confirm the AnimBP animates from the variable writes. It does not exercise the
+        // receiver's interpolation (each pose here snaps or has no positional delta); the
+        // two-process LAN test does.
+        ::Sleep(2000);
+        Post([] {
+            UE_LOGI("show: === spawn skin-puppet ===");
+            coop::puppet_drive::Puppet(1).Spawn();
+        });
+        ::Sleep(3000);
+        Post([] {
+            if (!coop::puppet_drive::Puppet(1).valid()) { UE_LOGW("show: no puppet"); return; }
+            ue_wrap::FVector at{};
+            if (!coop::puppet_drive::Puppet(1).TryGetLocation(at)) { UE_LOGW("show: the puppet's location could not be read"); return; }
+            UE_LOGI("show: drive WALK in place (speed=200) to test AnimBP locomotion");
+            // The same location and yaw with the speed bumped: the first SetTargetPose since spawn
+            // snaps, then Tick applies.
+            coop::net::PoseSnapshot s{at.X, at.Y, at.Z, /*yaw*/0.f, /*pitch*/0.f, /*speed*/200.f};
+            coop::puppet_drive::Puppet(1).SetTargetPose(s);
+            coop::puppet_drive::Puppet(1).Tick();
+        });
+        ::Sleep(4000);
+        Post([] {
+            ue_wrap::FVector at{};
+            if (!coop::puppet_drive::Puppet(1).TryGetLocation(at)) return;
+            coop::net::PoseSnapshot s{at.X, at.Y, at.Z, /*yaw*/0.f, /*pitch*/0.f, /*speed*/0.f};
+            coop::puppet_drive::Puppet(1).SetTargetPose(s);
+            coop::puppet_drive::Puppet(1).Tick();
+            UE_LOGI("show: back to idle (speed=0)");
+        });
+        UE_LOGI("harness: ==== SHOW DONE ====");
+    } else if (scenario == "skin") {
+        // The visible-body inspection: the components of the local pawn and of a spawned orphan,
+        // and the SuperStruct offset probe.
+        ::Sleep(2000);
+        Post([] {
+            R::DebugProbeSuperStructOffset();
+            void* local = coop::players::Registry::Get().Local();
+            DumpComponents("local mainPlayer_C", local);
+            coop::puppet_drive::Puppet(1).Spawn();
+        });
+        ::Sleep(2000);
+        Post([] { DumpComponents("orphan mainPlayer_C", coop::puppet_drive::Puppet(1).actor()); });
+        UE_LOGI("harness: ==== SKIN INSPECT DONE ====");
+    } else if (scenario == "newgame") {
+        ::Sleep(5000);
+        Post([] { Report("post-shot"); });
+        UE_LOGI("harness: ==== AUTONOMOUS NEWGAME TIMELINE DONE ====");
+    } else if (scenario == "menu") {
+        // The native launch (no test env, so the scenario defaults to menu): VOTV's own main menu,
+        // where the MULTIPLAYER button drives coop, and no auto-load into gameplay (a test-only
+        // behaviour). RunPlayLoop drains browser-initiated sessions and keeps the shutdown hooks
+        // live at the menu; the coop observers install when a session starts, and the world-scoped
+        // ones the moment this launch reaches a gameplay world, which is the whole point of the
+        // parameter being a boot fact and nothing else.
+        UE_LOGI("harness: ==== MENU mode (native launch) -- MULTIPLAYER button drives coop ====");
+        ue_wrap::log::Flush();  // the boot sequence lands on disk
+        // [dev] menu_autoload=1, TEST ONLY: the save load a player reaches through the menu's own
+        // Load button, issued on a worker so the play loop below is ALREADY ticking when the world
+        // comes up -- what this exists to measure happens during the load, and a load issued before
+        // the loop would be watched by nothing. No clock: BootStorySaveBlocking re-issues its open
+        // until one takes, which is the wait, and the content-warning screen does not block it.
+        if (cfg::ResolveFlag(coop::config_registry::rows::menu_autoload)) {
+            UE_LOGW("harness: [dev] menu_autoload=1 -- loading the '%s' slot from the menu",
+                    cfg::ResolveString(coop::config_registry::rows::save).c_str());
+            if (HANDLE t = ::CreateThread(nullptr, 0, MenuAutoloadThread, nullptr, 0, nullptr))
+                ::CloseHandle(t);
+        }
+        session_runtime::RunPlayLoop(/*bootedIntoGameplay=*/false);
+    } else {
+        UE_LOGI("harness: scenario '%s' -- no automatic actions", scenario.c_str());
+    }
+    return 0;
+}
+
+}  // namespace
+
+void Start() {
+
+    // F12 takes a toast-free screenshot into coop-screenshots/; always on, for hands-on testing.
+    screenshot::StartHotkeyWatcher();
+
+    // Who owns a typed key. Only the input-mode seam installs here, and it installs HERE rather
+    // than on the module's own first tick because that tick rides the overlay's present, which
+    // begins after the game has already entered a world and spoken the verb this seam listens
+    // for; a host that missed it scanned every UObject once a second for the whole session.
+    coop::input::input_owner::Init();
+
+    // The dev free camera: HOME toggles it under [dev] freecam=1, and the F1 menu toggles it under
+    // [dev] devkeys; a no-op at boot otherwise.
+    coop::dev::freecam::Init();
+
+    // The sandbox prop-spawn menu (Q) in story mode, under [dev] spawn_menu_unlock=1 or the F1
+    // menu; host and local only.
+    coop::dev::spawn_menu_unlock::Init();
+
+    // The other dev features (snow, restore vitals, teleport clients, the position and camera
+    // overlay, spawn NPC) are driven from the F1 menu; their SetSession calls ran above.
+
+    // The ImGui overlay, the F1 menu's host: dev_menu::Init reads the dev switch off the render
+    // thread, and the overlay installs the DXGI present hook. Visible to all players; the dev
+    // categories gate on [dev] devkeys inside the menu.
+    ui::dev_menu::Init();
+    // The object-overlay labels: menu-toggled normally, force-enabled at boot by [dev]
+    // object_overlay=1 so the smoke exercises the draw path.
+    coop::dev::object_overlay::InitFromIni();
+    coop::dev::ragdoll_bone_overlay::InitFromIni();
+    // The save transfer's sinks on the session, and a sweep of stale crash-leftover zcoop_ slots
+    // (age-gated, never a live sibling's).
+    coop::save_transfer::Install(&session_runtime::Session());
+    coop::join_window_baseline::Install(&session_runtime::Session());
+    coop::save_transfer::CleanupStaleSlotsAtBoot();
+    // The player-list scoreboard (a second overlay surface, on tilde); the roster reads this
+    // session.
+    coop::roster::SetSession(&session_runtime::Session());
+    // And the per-tick pump, for the same reason and in the same place: it is handed the session
+    // rather than reaching back into the lifecycle driver that drives it.
+    pump::SetSession(&session_runtime::Session());
+    // The prop key index's watches and object-index listener, on the first game-thread task, so whether they
+    // were taken is known before any session can start (coop::session_manager::SubstrateRefusal reads it);
+    // the frame tail drives their names on after.
+    GT::Post([] { coop::prop_key_index::Install(); });
+    // A config change's subscribers run on the game thread.
+    cfg::SetNotifier([](std::function<void()> task) { GT::Post(std::move(task)); });
+    // The persisted nameplate pref (absent = visible), read by the Join's prefs byte.
+    coop::nameplate::SetInitialLocalVisible(cfg::ResolveFlag(coop::config_registry::rows::nameplate));
+    // The persisted nick colour (ini nick_color=RRGGBB); nick_color owns the parse.
+    coop::nick_color::SetInitialLocalFromIniHex(cfg::ResolveString(coop::config_registry::rows::nick_color));
+    // The modules that follow a config row subscribe once, here, before any pane draws; the
+    // nameplate and nick-colour seeds above have read their rows, the two flag modules load theirs
+    // on first use, the scale and font modules load theirs in the overlay's bring-up, which retries
+    // on a later frame if it fails (LoadUserPrefOnce, ReadRoleFamiliesOnce), the voice module reads
+    // its rows when a session's Install opens the devices, and every later set reaches all seven
+    // through these subscriptions. The host's server-scope sender follows the replicated rows the
+    // same way, and its session handle and stop listener are bound first, because the first
+    // session start on the TimelineThread reads them.
+    coop::nameplate::SubscribeRow();
+    coop::nick_color::SubscribeRow();
+    coop::peer_action_feed::SubscribeRow();
+    ui::net_stats_panel::SubscribeRow();
+    ui::scale::SubscribeRow();
+    ui::fonts::SubscribeRows();
+    coop::voice_chat::SubscribeRows();
+    coop::server_settings_sync::BindSession(session_runtime::Session());
+    coop::server_settings_sync::SubscribeRows();
+    // The interface language, chosen before the overlay's first frame and fixed for the process: the
+    // selftest first, pure, then the catalogue built once from the ui.language row.
+    l10n::RunSelftest(cfg::ResolveFlag(coop::config_registry::rows::l10n_selftest_red));
+    l10n::Init(cfg::ResolveString(coop::config_registry::rows::ui_language).c_str());
+    if (!ui::imgui_overlay::Init()) {
+        UE_LOGW("harness: imgui_overlay::Init failed -- F1 menu unavailable this run");
+    }
+    // The in-game console's logger sink, registered now so it captures the mod log from here on;
+    // it auto-shows during a client join.
+    ui::console::Init();
+
+    // The MULTIPLAYER entry point: the native button injected above NEW GAME in VOTV's main menu,
+    // which opens the server browser. ui_menu_C resolves lazily with a bounded retry. On by
+    // default; [coop] multiplayer_menu_off=1 disables it.
+    coop::multiplayer_menu::Init();
+
+    // Test only (VOTVCOOP_MENU_PROCEED=1): auto-advance past the content-warning screen so an
+    // autonomous run reaches the main menu. Never on by default.
+    coop::dev::menu_proceed::Init();
+
+    // The VOTVCOOP_SPAWN_TRIGGER file watcher, the autonomous NPC-spawn path (host install and
+    // broadcast, client mirror); hands-on spawning is the F1 menu. A no-op without the env.
+    coop::dev::spawn_npc::Init();
+
+    // Test only (VOTVCOOP_TEST_SAVE_ENUM=1): the native save browser (VOTV's loadSlots) verified at
+    // the menu.
+    coop::dev::save_probe::Init();
+
+    // The native-UI probe (ini native_ui_probe=1): the read-only UMG resolve census, the donor
+    // residency, the menu switcher's child map, and the count of frames presented while no world
+    // exists; native_ui_probe_write=1 adds the one write. It rides the menu tick observer, since at
+    // boot there is no menu and a null donor is indistinguishable from an absence.
+    coop::dev::native_ui_probe::Init();
+
+    // The session the close handler stops, handed over before any window message can arrive; the
+    // window itself is found and subclassed by coop/input/game_window_proc from the frame tail.
+    coop::shutdown::SetSession(&session_runtime::Session());
+    // The game window's one subclass, from boot: the window usually exists by now, and a close or a
+    // native text field must not wait for the first play-loop composite (about 1.5 s into the
+    // menu scenario). If it is not there yet, the frame tail's Tick finds it. Called once here,
+    // before the timeline thread that drives the pump exists, so Tick's state has one writer at a time.
+    coop::input::game_window_proc::Tick();
+
+    auto* scenario = new std::string(cfg::ReadScenario());
+    if (HANDLE t = ::CreateThread(nullptr, 0, TimelineThread, scenario, 0, nullptr)) {
+        ::CloseHandle(t);
+    } else {
+        delete scenario;
+        UE_LOGE("harness: failed to start timeline thread");
+    }
+}
+
+}  // namespace harness

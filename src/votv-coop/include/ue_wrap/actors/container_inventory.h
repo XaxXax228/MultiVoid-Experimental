@@ -1,0 +1,105 @@
+// ue_wrap/actors/container_inventory.h -- a world container (prop_container_C) and the propInventory_C
+// component that holds its contents: the reflected fields that tie the two together, the slot of the
+// save slot's shared GObjStack the contents live in, and the game's own verbs that re-derive what the
+// container shows from them. Engine-wrapper layer (principle 7): no wire and no arbitration, which
+// coop/props/container_contents_sync owns. Every reflected offset is resolved once and cached; -1 means
+// looked and failed, never retried, never guessed. Game thread.
+#pragma once
+
+#include "ue_wrap/actors/save_record.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace ue_wrap::container_inventory {
+
+// Whether `actor` is a container, and `obj` a propInventory component. A class not loaded yet, or
+// still loading, answers false and is asked for again at the next call.
+bool IsContainer(void* actor);
+bool IsInventory(void* obj);
+
+// The propInventory component of a container actor, live, or null.
+void* InventoryOf(void* container);
+// The container that owns a propInventory component, live, or null.
+void* OwnerOf(void* inventory);
+
+// Fail closed: true only for a WORLD container's own inventory. Player true is a personal inventory
+// (mainPlayer and ui_playerInventory share the same global GObjStack, and GObjStack[0] is the local
+// player's inventory by construction, baked by the player container's component template); an
+// unresolvable flag reads as personal too. ue_wrap::inventory::ReadLivePersonalStore asserts the same
+// flag in the other direction.
+bool IsWorldInventory(void* inventory);
+
+// The live TArray<Fstruct_save> holding this inventory's contents inside saveSlot.GObjStack (the
+// struct_mObject element's single field, at +0), or null when the save slot, the offsets or the index
+// do not resolve. An index of -1 is a component never initialised, with nothing to read or write.
+uint8_t* ContentsSlot(void* inventory);
+
+// The records the slot holds, read whole. False when the slot does not resolve, or when it holds more
+// than `maxRecords` (nothing is read then: a cut read is a silent lie); `countOut`, when given, is the
+// slot's record count, or -1 when it does not resolve.
+bool ReadContents(void* inventory, std::vector<save_record::SaveRecord>& out, size_t maxRecords,
+                  int32_t* countOut = nullptr);
+
+// The record count of GObjStack[stackIndex], the contents of the container whose Index that is. False when the save
+// slot, the field or the index (negative, or past the array) does not resolve; `count` is then 0.
+bool ReadStackCount(int32_t stackIndex, int32_t& count);
+
+// The GObjStack index a container record carries (ints[0][0]; an empty array reads as 0, as the game reads it).
+// False when the record is not a container's.
+bool ContainerStackIndex(const save_record::SaveRecord& r, int32_t& index);
+
+// What a put into `container` is judged on, as propInventory.addObject reads it: the volume room, whether the
+// inventory is infinite, whether the container is a mailbox, whether it is locked (playerUsedOn returns early on it).
+struct PutTerms {
+    float maxVol;
+    float currVol;
+    bool infinite;
+    bool ownerIsMailbox;
+    bool locked;
+};
+// False when `container` has no live inventory or a field does not resolve; `out` is then zeroed.
+bool ReadPutTerms(void* container, PutTerms& out);
+
+// Whether the inventory's filter holds the class `cls` (an exact class, as addObject asks it). False when the filter
+// does not read; `holds` is then false.
+bool FilterHolds(void* inventory, void* cls, bool& holds);
+
+// Whether a record's class is a container. A container record's ints[0][0] is its own GObjStack index,
+// which prop_container::loadData reads unguarded and propInventory::init binds when it is >= 0; -1 is
+// the class default's "none", the value the init guard is written against.
+bool IsContainerRecord(const save_record::SaveRecord& r);
+bool CarriesInventoryIndex(const save_record::SaveRecord& r);
+// Set ints[0][0] to -1, keeping every other entry. Never by clearing ints: an empty array reads as
+// index 0, which the guard passes, and the container would bind GObjStack[0].
+void ClearInventoryIndex(save_record::SaveRecord& r);
+
+// Re-derive what the container shows -- currVol, Mass, the display names -- through the game's own
+// verbs (updateVolumesAndMass on the container, recalculateNames on the inventory), never by raw
+// writes. Either argument may be null. A verb that does not resolve is said once.
+void RederiveShownState(void* container, void* inventory);
+
+// The inventory's currVol. False when the field does not resolve.
+bool CurrentVolume(void* inventory, float& out);
+
+// The inventory's maxVol, the capacity addObject's volume check reads (a take fits while the item's volume plus
+// currVol is at most maxVol). False when the field does not resolve.
+bool MaxVolume(void* inventory, float& out);
+// Dev: a raw write of maxVol, for the intent drill's full-pocket arm; the caller writes the old value back. False
+// when the field does not resolve.
+bool SetMaxVolume(void* inventory, float value);
+
+// Whether the container's inventory component has run its init: its `obj` field, set on init's first
+// line and never cleared, is live. False when the component or the field does not resolve.
+bool InventoryInitialized(void* container);
+
+// Whether the gamemode's allContainers field resolves, which AllContainers cannot say: it reads an
+// empty registry and an unresolved field both as zero entries.
+bool AllContainersResolved(void* gamemode);
+
+// The gamemode's allContainers registry, null and non-live entries skipped: copies up to `cap` actor
+// pointers into `out` and returns the count copied. Zero when the gamemode or the field does not resolve.
+size_t AllContainers(void* gamemode, void** out, size_t cap);
+
+}  // namespace ue_wrap::container_inventory

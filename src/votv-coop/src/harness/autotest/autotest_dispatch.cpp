@@ -1,0 +1,309 @@
+// harness/autotest/autotest_dispatch.cpp -- see harness/autotest_dispatch.h. Each routine is
+// named at its declaration in harness/autotest/drill_threads.h.
+
+#include "harness/autotest_dispatch.h"
+
+#include "harness/autotest.h"
+#include "harness/autotest/broomstroke.h"   // the drill that declares itself
+
+#include "harness/autotest/slip_drill.h"
+#include "harness/autotest/driveslot.h"
+#include "coop/session/join_seed.h"  // the inline seed selftest
+#include "coop/config/config.h"
+#include "coop/dev/atv_gate_drill.h"
+#include "coop/dev/cremator_drill.h"
+#include "coop/dev/director/director.h"
+#include "coop/dev/mannequin_walker_drill.h"
+#include "ue_wrap/core/log.h"
+
+#include <windows.h>
+
+#include <string>
+
+namespace harness::autotest {
+namespace {
+
+namespace cfg = coop::config;
+
+const char* RoleStr(coop::net::Role role) {
+    return role == coop::net::Role::Host ? "host" : "client";
+}
+
+// Spawn `thread` detached when env `envKey` is "1".
+void SpawnIf(const char* envKey, const char* label,
+             LPTHREAD_START_ROUTINE thread, coop::net::Role role) {
+    if (cfg::ReadEnv(envKey) != "1") return;
+    UE_LOGI("harness: %s=1 (%s) -- spawning %s thread", envKey, RoleStr(role), label);
+    if (HANDLE h = ::CreateThread(nullptr, 0, thread, nullptr, 0, nullptr)) {
+        ::CloseHandle(h);
+    }
+}
+
+// The same for a drill armed by a config row, which a rig sets and the peer's config census
+// confirms.
+void SpawnIfRow(const coop::config_registry::FlagRow& row, const char* label,
+                LPTHREAD_START_ROUTINE thread, coop::net::Role role) {
+    if (!cfg::ResolveFlag(row)) return;
+    UE_LOGI("harness: %s=1 (%s) -- spawning %s thread", row.row->key, RoleStr(role), label);
+    if (HANDLE h = ::CreateThread(nullptr, 0, thread, nullptr, 0, nullptr)) {
+        ::CloseHandle(h);
+    }
+}
+
+// The same for a drill whose row names its arms: any value but off spawns the thread, which reads the row again to
+// pick its arm.
+void SpawnIfEnum(const coop::config_registry::EnumRow& row, const char* label,
+                 LPTHREAD_START_ROUTINE thread, coop::net::Role role) {
+    const std::string arm = cfg::ResolveEnum(row);
+    if (arm == "off") return;
+    UE_LOGI("harness: %s=%s (%s) -- spawning %s thread", row.row->key, arm.c_str(), RoleStr(role), label);
+    if (HANDLE h = ::CreateThread(nullptr, 0, thread, nullptr, 0, nullptr)) {
+        ::CloseHandle(h);
+    }
+}
+
+}  // namespace
+
+bool IsClientRole() {
+    // Latched, one resolve per process: the routines call this from their worker threads after
+    // boot, and the role cannot change within a launch.
+    static const bool isClient =
+        cfg::ResolveEnum(coop::config_registry::rows::net_role) == "client";
+    return isClient;
+}
+
+void SpawnEnvGatedTests(coop::net::Role role) {
+    // The grab test: the host drives grab, move and release through the PhysicsHandle UFunctions;
+    // the client only scans.
+    SpawnIf("VOTVCOOP_RUN_GRAB_TEST", "grab test", &GrabTestThread, role);
+    // The held-clump test: the host spawns and holds a trash clump; the client mirrors it by eid,
+    // kinematic while held and physical on release.
+    SpawnIf("VOTVCOOP_RUN_CLUMP_TEST", "held-clump mannequin e2e test", &ClumpTestThread, role);
+    // The clump visibility probe, solo: spawns a bare clump and logs its StaticMesh asset.
+    SpawnIf("VOTVCOOP_RUN_CLUMPVIS_PROBE", "clump visibility probe", &ClumpVisProbeThread, role);
+    // The world-rules probe, both peers: runs the rules panel's read path and logs every rule.
+    SpawnIf("VOTVCOOP_RUN_WORLDRULES_PROBE", "world-rules probe", &WorldRulesProbeThread, role);
+    // The chipPile grab test: the host fires a real use press at a tracked pile and measures
+    // whether the morphed clump lands in its hand and the client's mirror converts.
+    SpawnIf("VOTVCOOP_RUN_CHIPPILE_TEST", "chipPile grab test", &ChipPileTestThread, role);
+    // The puppet-grab probe: the host runs playerGrabbed on the slot-1 puppet and measures whether
+    // the puppet holds the clump and its tick keeps it at the hand.
+    SpawnIf("VOTVCOOP_RUN_PUPPET_GRAB_PROBE", "puppet-grab probe", &PuppetGrabProbeThread, role);
+    // The synthetic GrabIntent test: the client sends a GrabIntent for a mirrored pile; the host
+    // runs the grab on the puppet, broadcasts the convert and drives the held clump.
+    SpawnIf("VOTVCOOP_RUN_GRAB_INTENT_TEST", "synthetic GrabIntent test", &GrabIntentTestThread, role);
+    SpawnIf("VOTVCOOP_RUN_HOSTTHROW", "host-throw scenario (director walk, client watcher)", &HostThrowThread, role);
+    SpawnIf("VOTVCOOP_RUN_PILELOOK", "pile-look census (every named pile's mesh rotation, both peers)", &PileLookThread, role);
+    // The host-drift scenario: the host destroys and moves some of its own piles before connect,
+    // so the client's join sweep sees real orphans.
+    SpawnIf("VOTVCOOP_RUN_PILE_DRIFT", "host-drift pile scenario", &PileDriftScenarioThread, role);
+
+    SpawnIf("VOTVCOOP_RUN_TRASH_PARK", "trash morph gate red/green probe", &TrashParkProbeThread, role);
+    SpawnIf("VOTVCOOP_RUN_DRIVESLOT", "desk drive slot two-peer test", &DriveSlotTestThread, role);
+    SpawnIf("VOTVCOOP_RUN_BROOM_STROKE", "broom stroke, both peers and both directions", &BroomStrokeProbeThread, role);
+    // The flashlight test, both peers: each toggles its own flashlight, and the other's puppet
+    // must reflect it through the item-activate path.
+    SpawnIf("VOTVCOOP_RUN_FLASHLIGHT_TEST", "flashlight test", &FlashlightTestThread, role);
+    // The config-corpus selftest, solo: the real ini lexer over a corpus directory plus the
+    // fault-injection controls and the runtime layer's SetValue checks.
+    SpawnIf("VOTVCOOP_RUN_CONFIG_SELFTEST", "config-corpus selftest", &ConfigSelftestThread, role);
+    // The join-seed delta-math selftest is pure and engine-free, so it runs inline; the smoke
+    // driver greps its PASS/FAIL lines.
+    if (cfg::ReadEnv("VOTVCOOP_RUN_SEED_SELFTEST") == "1") coop::join_seed::RunSelfTest();
+    // The join-window email drill: the host authors at the solo and in-window instants; pair with
+    // VOTVCOOP_SEED_DISABLE=1 for the red run.
+    SpawnIf("VOTVCOOP_RUN_SEED_DRILL", "seed drill", &SeedDrillThread, role);
+    SpawnIf("VOTVCOOP_RUN_SCANPARITY", "scan-hub parity drill", &ScanParityThread, role);
+    // The weather test, host only: forces rain on and off; the client applies it over the wire.
+    SpawnIf("VOTVCOOP_RUN_WEATHER_TEST", "weather test", &WeatherTestThread, role);
+    SpawnIf("VOTVCOOP_RUN_SIGNAL_WINDOW", "save capture signal window", &SignalEventsThread, role);
+    SpawnIf("VOTVCOOP_RUN_SIGNAL_EVENTS", "story signal events", &SignalEventsThread, role);
+    SpawnIf("VOTVCOOP_RUN_SALT", "salt event and rejoin", &SaltEventThread, role);
+    SpawnIf("VOTVCOOP_RUN_TREEHOUSE", "treehouse stages and rejoin", &TreehouseThread, role);
+    SpawnIfEnum(coop::config_registry::rows::ufo_drill, "ambient UFO paths", &UfoDrillThread, role);
+    SpawnIf("VOTVCOOP_RUN_AGRAV", "base antigravity scene", &AgravThread, role);
+    SpawnIf("VOTVCOOP_RUN_BLACK_FOG","black fog postprocess",&BlackFogThread,role);
+    SpawnIf("VOTVCOOP_RUN_PRANK_THROW", "native prank throw", &PrankThrowThread, role);
+    SpawnIf("VOTVCOOP_RUN_EVENT_OUTPUTS","spawned event outputs",&EventOutputsThread,role);
+    SpawnIf("VOTVCOOP_RUN_STORY_SERVERS", "story dish breaks and repairs", &StoryServersThread, role);
+    SpawnIf("VOTVCOOP_RUN_TRASH_BASE", "trashBase native prop impulse", &TrashBaseThread, role);
+    SpawnIf("VOTVCOOP_RUN_GRAFFITI_TEST", "graffiti variants and cleaning", &GraffitiThread, role);
+    // The save-block test, client only: drives saveToSlot so the save hook's block is observable.
+    SpawnIf("VOTVCOOP_RUN_SAVEBLOCK_TEST", "save-block test", &SaveBlockTestThread, role);
+    // The save-button test, client only: drives the escape press so the pause menu's disabled
+    // Save button is observable.
+    SpawnIf("VOTVCOOP_RUN_SAVEBTN_TEST", "save-button test", &SaveBtnDisableTestThread, role);
+    // The prop-reap test, both peers: forces a synthetic dead local prop Element and verifies the
+    // reaper evicts it.
+    SpawnIf("VOTVCOOP_RUN_PROPREAP_TEST", "prop-reap test", &PropReapTestThread, role);
+    // The re-seed probe, both peers: after settle, re-seeds and logs how many live keyed props the
+    // boot seed missed.
+    SpawnIf("VOTVCOOP_RUN_RESEED_TEST", "re-seed probe", &ReSeedTestThread, role);
+    // The ragdoll test, both peers: the client drives its own ragdollMode; the host watches its
+    // slot-1 puppet flip through the pose stream's ragdoll bit.
+    SpawnIf("VOTVCOOP_RUN_RAGDOLL_TEST", "ragdoll e2e test", &RagdollTestThread, role);
+    // The puppet-frame shot: the host frames the standing slot-1 puppet and holds it for the
+    // nameplate screenshot.
+    SpawnIf("VOTVCOOP_RUN_PUPPET_FRAME", "puppet-frame nameplate shot", &PuppetFrameThread, role);
+    // The damage-flash test, both peers: the client lowers its own health, and the host's slot-1
+    // nameplate must flash red from the streamed health.
+    SpawnIf("VOTVCOOP_RUN_DAMAGE_TEST", "damage flash e2e test", &DamageTestThread, role);
+    // The puppet-damage hazard probe: the host applies Add Player Damage to the slot-1 puppet and
+    // diffs its own health, confirming player health is the shared per-machine save slot.
+    SpawnIf("VOTVCOOP_RUN_DMGHAZARD_TEST", "damage-hazard #6 probe", &DmgHazardTestThread, role);
+    // The hit delivery test: the host delivers a synthetic PlayerHit to slot 1, the client applies it,
+    // and the streamed health drop flashes the host's puppet.
+    SpawnIf("VOTVCOOP_RUN_PLAYERDMG_TEST", "PlayerHit delivery e2e", &PlayerDamageTestThread, role);
+    // The native death chain, solo and sessionless: a lethal Add Player Damage, the whole native
+    // death, its timeline and the dead-window memory differential.
+    SpawnIf("VOTVCOOP_RUN_DEATH_TEST", "native death chain", &DeathTestThread, role);
+    // The ragdoll spawn probe, single instance: spawns playerRagdoll_C by hand and dumps it against
+    // a real ragdollMode body.
+    SpawnIf("VOTVCOOP_RUN_RAGDOLL_SPAWN_PROBE", "xray-ragdoll spawn probe", &RagdollSpawnProbeThread, role);
+
+    // The menu-travel probe, solo: finds which command travels gameplay to menu.
+    SpawnIf("VOTVCOOP_RUN_MENUTRAVEL_PROBE", "menu-travel probe", &MenuTravelProbeThread, role);
+
+    // The re-load churn probe, solo: gameplay to menu to re-load N times, censusing every live
+    // world's PersistentLevel and WorldSettings chain; the negative control for a rejoin crash
+    // with no coop layer present.
+    SpawnIf("VOTVCOOP_RUN_RELOAD_CHURN", "re-load churn probe", &ReloadChurnProbeThread, role);
+
+    // The zero-AV drill, solo: a fake decommitted-page object; the bare liveness check faults
+    // exactly once and CachedObjRef::Alive answers with no AV.
+    SpawnIf("VOTVCOOP_RUN_ISLIVE_DRILL", "islive zero-AV drill", &IsLiveDrillThread, role);
+
+    // The fog probe, solo: forces fog on, samples the density and actors, then runs the clear
+    // sequence.
+    SpawnIf("VOTVCOOP_RUN_FOG_PROBE", "fog probe", &FogProbeThread, role);
+
+    // The HUD red-tint discriminator, solo: collapses the damage indicator's arms one at a time,
+    // with a screenshot marker per arm.
+    SpawnIf("VOTVCOOP_RUN_HUD_TINT_PROBE", "HUD red-tint discriminator", &HudTintProbeThread, role);
+
+    // The event force-now smoke: the host resolves the obelisk box badge, forces it, and asserts
+    // shots go from 1 to 0 through the native overlap dispatch.
+    SpawnIf("VOTVCOOP_RUN_EVENTFORCE_TEST", "event force-NOW smoke", &EventForceTestThread, role);
+
+    // The base radar alarm test: the host forces the trigger on, then off; the poll must broadcast
+    // both edges and the client must log its replay applies.
+    SpawnIf("VOTVCOOP_RUN_ALARMFORCE_TEST", "alarm lane e2e driver", &AlarmForceTestThread, role);
+
+    // The piramid mirror-lane test: the host forces the piramid event, asserts the lane arms, then
+    // baits a real gather by re-pinning the wisps around the pyramid; the verdict is the gather
+    // relay firing.
+    SpawnIf("VOTVCOOP_RUN_PIRAMIDFORCE_TEST", "piramid mirror-lane e2e", &PiramidForceTestThread, role);
+
+    // The wisp mirror-lane test: the host forces the swarm, then midday, so the self-despawns
+    // invisible to ProcessEvent exercise the dead-retire broadcast.
+    SpawnIf("VOTVCOOP_RUN_WISPLANE_TEST", "wisp mirror-lane e2e", &WispLaneTestThread, role);
+
+    // The killerwisp acquisition probe: read-only FSM sampling with the host teleported away, to
+    // localise where the chain breaks.
+    SpawnIf("VOTVCOOP_RUN_KWISP_PROBE", "killerwisp acquisition probe", &KwispProbeThread, role);
+
+    // The pause-guard test: the client pauses its world through the game's own verb, and the
+    // no-pause invariant must clear it within about a tick.
+    SpawnIf("VOTVCOOP_RUN_PAUSE_TEST", "pause-guard e2e", &PauseGuardTestThread, role);
+
+    // The movement oscillator: circles the local player so the other peer's interpolation has a
+    // moving source; enable on one peer and read the other's pose diagnostic.
+    SpawnIf("VOTVCOOP_RUN_MOVE_OSC", "move oscillator (interp verify)", &MoveOscThread, role);
+
+    SpawnIf("VOTVCOOP_RUN_BEAM_LOOK", "flashlight beam look (shadow flags, captures)", &BeamLookThread, role);
+    // The flashlight battery: each peer's runs out in turn and the other reads its puppet's light.
+    SpawnIf("VOTVCOOP_RUN_FLASH_BATTERY", "flashlight battery drill", &FlashBatteryThread, role);
+    SpawnIf("VOTVCOOP_RUN_DESK_VIEW", "desk signal view drill", &DeskViewThread, role);
+    SpawnIfEnum(coop::config_registry::rows::cap_label_drill, "refiner cap label drill", &CapLabelThread, role);
+    SpawnIf("VOTVCOOP_RUN_DISH_SOUND", "dish slew sound drill", &DishSoundThread, role);
+    // The save notice: the game's own save with and without an event, read on both peers.
+    SpawnIf("VOTVCOOP_RUN_SAVE_NOTICE", "save notice drill", &SaveNoticeThread, role);
+    SpawnIf("VOTVCOOP_RUN_VENT_CRAWLER", "vent crawler drill", &VentCrawlerThread, role);
+    SpawnIf("VOTVCOOP_RUN_CAN_STATE", "canned food state drill", &CanStateThread, role);
+    SpawnIf("VOTVCOOP_RUN_FOOD_STATE", "world food state drill", &FoodStateThread, role);
+    SpawnIfEnum(coop::config_registry::rows::world_sound_drill, "world sound drill", &WorldSoundThread, role);
+
+    SpawnIf("VOTVCOOP_RUN_PLANT_STATE", "plant drill", &PlantStateThread, role);
+    // The cargo lift, the base's elevator, as each peer sees it.
+    SpawnIfRow(coop::config_registry::rows::cargo_lift_drill, "cargo lift drill", &CargoLiftThread, role);
+    SpawnIf("VOTVCOOP_RUN_SV_REQUEST", "sv.request drill", &SvRequestThread, role);
+    SpawnIf("VOTVCOOP_RUN_MODULE_BUY", "module row drill", &ModuleBuyThread, role);
+    // A device's claim when its user ragdolls.
+    SpawnIf("VOTVCOOP_RUN_SEAT_RAGDOLL", "seat ragdoll drill", &SeatRagdollThread, role);
+    // How steadily the delivery drone flies and hovers on each peer.
+    SpawnIf("VOTVCOOP_RUN_DRONE_HOVER", "drone hover drill", &DroneHoverThread, role);
+    // The base computer's short circuit on both peers.
+    SpawnIfEnum(coop::config_registry::rows::desk_short_drill, "desk short drill", &DeskShortThread, role);
+    // The bot-director halt probe, solo: measures the path query over the baked NavMesh and a
+    // reflected AddMovementInput moving the possessed body.
+    SpawnIf("VOTVCOOP_RUN_NAV_PROBE", "nav HALT probe (director Phase-0)", &NavHaltProbeThread, role);
+
+    // The director's walked-grab scenario, solo-runnable: the brain walks the possessed player to
+    // an open chipPile over the NavMesh and grabs it, clearing a full hand first.
+    SpawnIf("VOTVCOOP_RUN_DIRECTOR_WALKGRAB", "bot-director walked grab", &coop::director::WalkGrabDirectorThread, role);
+
+    // The container-take probe, solo: walks to a placed non-empty container, drives the human take
+    // chain, and measures whether the take executed.
+    SpawnIf("VOTVCOOP_RUN_CTAKE_PROBE", "container-take input probe (director Phase-2)", &coop::director::ContainerTakeProbeThread, role);
+
+    // The container race: two peers walk to the same container and take the same item at a
+    // barrier; each counts locally afterwards, and the driver sums across peers.
+    SpawnIf("VOTVCOOP_RUN_CTAKE_RACE", "container concurrent-take race (director Phase-2)", &coop::director::ContainerRaceThread, role);
+
+    // The grab race: two peers aim at the same keyed prop and grab it at a barrier; each logs who holds it after.
+    SpawnIf("VOTVCOOP_RUN_GRAB_RACE", "prop grab race (one holder)", &coop::director::GrabRaceThread, role);
+
+    // The after-join end-reason drill: the host kicks slot 1 once it is seated and in the world;
+    // the client's log must carry the DISCONNECTED notice with the moderation code.
+    SpawnIf("VOTVCOOP_RUN_KICK_PROBE", "kick probe (the after-join end-reason notice)", &KickProbeThread, role);
+
+    // The connection-cap drill: the seated client opens six more silent connections from its
+    // own address; the host must park at most four, refuse the rest with the flood code, and
+    // park one more after the refusal lifts.
+    SpawnIf("VOTVCOOP_RUN_FLOOD_PROBE", "flood probe (the per-address connection cap)", &FloodProbeThread, role);
+
+    // The script-body gate drill: Blueprint verbs refused per call on one of two signal servers,
+    // on every dispatch route, with state observables and a negative arm.
+    SpawnIfRow(coop::config_registry::rows::script_gate_drill, "script-body gate drill",
+               &ScriptGateDrillThread, role);
+    // The spawn-menu cross-peer drill: the client drives the menu's own spawn, both peers diff
+    // their own world for the catalog row.
+    SpawnIf("VOTVCOOP_RUN_MENUSPAWN_DRILL", "spawn-menu cross-peer drill", &MenuSpawnDrillThread, role);
+
+    // The run-ending drill: a real menu travel from a non-UI author must be refused, the world
+    // kept and the player revived and un-paused, while the pause menu's own quit stays allowed.
+    SpawnIf("VOTVCOOP_RUN_RUNEND_DRILL", "run-ending seam drill", &RunEndDrillThread, role);
+
+    // The slip drill: a zero-damage ragdoll with `dead` already set must be shown to re-enter the
+    // death chain, and our seam shown to refuse the menu travel it asks for.
+    SpawnIf("VOTVCOOP_RUN_SLIP_DRILL", "slip / death re-entry drill", &SlipDrillThread, role);
+    SpawnIf("VOTVCOOP_RUN_SPILL", "spill drill", &SpillThread, role);
+
+    // The ambient creatures: deer and walking trees; dirt holes and beehive branches; a sus hole around a client.
+    SpawnIf("VOTVCOOP_RUN_AMBIENT_CREATURE", "ambient creature drill", &AmbientCreatureThread, role);
+    SpawnIf("VOTVCOOP_RUN_AMBIENT_FIELD", "ambient field drill", &AmbientFieldThread, role);
+    SpawnIf("VOTVCOOP_RUN_SUS_HOLE", "sus hole drill", &SusHoleThread, role);
+    // The cremator drill: the host pulls its lever and the client's copy must show the run, then show it again after a
+    // rejoin (1); a client sent into the running machine must die by it (g3).
+    SpawnIfEnum(coop::config_registry::rows::cremator_drill, "cremator drill", &coop::dev::cremator_drill::Thread, role);
+    // The class-resolve drill: the host spawns prop classes the client has not loaded, and the client must load and
+    // mirror each.
+    SpawnIfRow(coop::config_registry::rows::class_resolve_drill, "class-resolve drill", &ClassResolveDrillThread, role);
+    // The woodchipper drill: the client pours a gas can and presses the button (1), or feeds a paper to the running
+    // chipper (feed); the host judges each.
+    SpawnIfEnum(coop::config_registry::rows::woodchipper_drill, "woodchipper drill", &WoodchipperThread, role);
+    // The prop-properties tool: the host presses it on a prop it laid, the client takes a toolgun into its hand.
+    SpawnIf("VOTVCOOP_RUN_PROP_PROPS", "prop-properties drill", &PropPropsThread, role);
+    // The nightmare lane: both peers, or a staging value (sleeper, dreamer) for one.
+    SpawnIfEnum(coop::config_registry::rows::nightmare_drill, "nightmare drill", &NightmareThread, role);
+    SpawnIfEnum(coop::config_registry::rows::level_visit_drill, "level visit drill", &LevelVisitThread, role);
+    // The walking mannequin's two-peer drill: armed by a value of the mannequin_drill row on both peers (`walker` or a red).
+    if (coop::dev::mannequin_walker_drill::Armed()) {
+        UE_LOGI("harness: mannequin_drill is a walker drill value (%s) -- spawning the mannequin drill thread", RoleStr(role));
+        if (HANDLE h = ::CreateThread(nullptr, 0, &coop::dev::mannequin_walker_drill::Thread, nullptr, 0, nullptr)) ::CloseHandle(h);
+    }
+    // The ATV drill: each act a player does at an ATV, decided on the events of the host path, green and eleven reds.
+    SpawnIfEnum(coop::config_registry::rows::atv_gate_drill, "ATV drill", &coop::dev::atv_gate_drill::Thread, role);
+}
+
+}  // namespace harness::autotest

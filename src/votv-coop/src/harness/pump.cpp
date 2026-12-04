@@ -1,0 +1,163 @@
+// harness/pump.cpp -- see harness/pump.h.
+
+#include "harness/pump.h"
+
+#include "coop/comms/chat_feed.h"
+#include "coop/props/prop_key_index.h"
+#include "coop/dev/class_lifetime_probe.h"
+#include "coop/element/class_load_wait.h"
+#include "coop/session/world_load_episode.h"
+#include "ue_wrap/core/class_resolve.h"
+#include "coop/dev/init_seam_probe.h"
+#include "coop/dev/key_parity_probe.h"
+#include "coop/dev/mannequin_drill.h"
+#include "coop/dev/object_overlay.h"
+#include "coop/dev/ragdoll_bone_overlay.h"
+#include "coop/dev/function_lookup_parity.h"
+#include "coop/dev/join_abort_drill.h"
+#include "coop/dev/join_minimized_drill.h"
+#include "coop/dev/world_singleton_parity.h"
+#include "coop/input/game_window_proc.h"
+#include "coop/input/input_owner.h"
+#include "coop/player/death_revive.h"
+#include "coop/player/nameplate.h"
+#include "coop/player/revive_protection.h"
+#include "coop/player/leave_in_event.h"
+#include "coop/player/run_end_travel.h"
+#include "coop/player/vidcam_hint.h"
+#include "coop/session/join_progress.h"
+#include "coop/session/net_pump.h"
+#include "coop/session/shutdown.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdint>
+#include <utility>
+
+namespace harness::pump {
+namespace {
+
+namespace GT = ue_wrap::game_thread;
+
+std::atomic<bool> g_queued{false};
+uint64_t g_lastDrain = 0;   // game thread
+
+// The session this pump ticks, handed over at boot rather than reached for: the pump is a leaf,
+// and a module that calls up into the lifecycle driver that calls it is a cycle nothing needs.
+std::atomic<coop::net::Session*> g_session{nullptr};
+
+// The shutdown hooks, run every tick regardless of possession and idempotent: the window title
+// must work before the local player exists. The
+// run-ending seam is registered here unconditionally rather than lazily from the pump: registered
+// only while a session runs, the single-player guarantee would rest on the watch's absence rather
+// than on the seam's own session test, and a negative-control run would grade a watch that was
+// never there.
+void TickShutdownHooks() {
+    coop::net::Session* s = g_session.load(std::memory_order_acquire);
+    if (!s) return;
+    coop::shutdown::UpdateWindowTitle();
+    coop::death_revive::Install(s);
+    coop::revive_protection::Install();
+    coop::player::run_end_travel::Install(s);
+    coop::player::leave_in_event::Install(s);
+}
+
+// Republishes "does the game own typed text" on two cadences (coop/input/input_owner.h): the cheap
+// path at ~10 Hz, the GUObjectArray walk at ~1 Hz. Driven from the frame tail, so it runs at the
+// menu and in a world alike with no present involved; the tail is a game-thread task, which is
+// where the tick's UFunction calls belong. Game thread only, so plain state.
+void TickInputOwner() {
+    static ULONGLONG sNextFast = 0, sNextFull = 0;
+    const ULONGLONG now = ::GetTickCount64();
+    if (now < sNextFast) return;
+    const bool full = now >= sNextFull;
+    if (full) sNextFull = now + 1000;
+    sNextFast = now + 100;
+    coop::input::input_owner::TickGameThread(full);
+}
+
+}  // namespace
+
+bool BeginComposite() {
+    bool idle = false;
+    return g_queued.compare_exchange_strong(idle, true, std::memory_order_acq_rel);
+}
+
+void EndComposite() { g_queued.store(false, std::memory_order_release); }
+
+bool CompositeDrainIsNew() {
+    const uint64_t drain = GT::DrainSerial();
+    if (drain == g_lastDrain) return false;
+    g_lastDrain = drain;
+    return true;
+}
+
+void SetSession(coop::net::Session* session) {
+    g_session.store(session, std::memory_order_release);
+}
+
+void PostMenuTick() {
+    PostComposite([] {
+        coop::net::Session* s = g_session.load(std::memory_order_acquire);
+        if (!s) return;
+        coop::net_pump::Tick(*s);
+        TickFrameTail();
+    });
+}
+
+void TickFrameTail() {
+    // The class loads' per-tick budget starts anew, and the spawns waiting on a load run again. A load that runs while the
+    // game replays its save is counted and said (the measurement the budgeted loader's policy waits on).
+    static const bool sReplayProbe =
+        (ue_wrap::class_resolve::SetReplayProbe(&coop::world_load_episode::InEpisode), true);
+    (void)sReplayProbe;
+    ue_wrap::class_resolve::Tick();
+    coop::element::class_load_wait::Tick();
+    // Self-clearing and cheap when idle: an empty nameplate snapshot hides the HUD at the menu.
+    coop::nameplate::Update();
+    coop::vidcam_hint::Install();  // the watch on the video camera overlay's state, for the HUD's hint line
+    coop::dev::object_overlay::Update(); coop::dev::ragdoll_bone_overlay::Update();
+    coop::chat_feed::Tick();
+    // The prop key index's watches' names, driven to resolve (the install itself is harness::Start's first
+    // game-thread task); a latched read after that.
+    coop::prop_key_index::Install();
+    // [dev] The lookup parity probes, once per world, the menu's included: the singleton probe, since a
+    // lookup that outlived the world it came from would show there, and the function-list probe, since
+    // a class the menu loads is judged too; each a latched read when off.
+    coop::dev::world_singleton_parity::Tick();
+    coop::dev::function_lookup_parity::Tick();
+    // [dev] Whether a class and its functions outlive the world that loaded them; a latched read when off.
+    coop::dev::class_lifetime_probe::Tick();
+    // [dev] Every keyed Init body the script gate sees; a latched read when off.
+    coop::dev::init_seam_probe::Tick();
+    // [dev] A key index fed only at the key writes, and the one we keep, against the world; a latched read
+    // when off.
+    coop::dev::key_parity_probe::Tick();
+    // [dev] The walking mannequin's spawn sequence, in session or not; a single atomic read when idle.
+    coop::dev::mannequin_drill::TickFrame();
+    // [dev] The join-abort proof presses Cancel mid-join here (this tail runs in the transfer wait and
+    // the play loop alike, so it catches either abort window) and notes the rejoin's world-ready; a
+    // single enum read when off.
+    coop::dev::join_abort_drill::OnFrameTail();
+    // [dev] The minimized-window join proof minimizes the window at boot, judges at the first tick after the join
+    // completed and restores it; a single flag read when off.
+    coop::dev::join_minimized_drill::OnFrameTail();
+    // The one subclass of the game window (close signals, hotkeys, native text fields): found and
+    // followed here, in session or out of one, with no present needed.
+    coop::input::game_window_proc::Tick();
+    TickInputOwner();
+    TickShutdownHooks();
+}
+
+void TickWatchdogs() {
+    // The join watchdog lives HERE, not on the render thread. Every phase budget in join_progress
+    // used to be reachable only through ui::loading_screen::Render, i.e. through the ImGui
+    // overlay's Present hook -- and harness.cpp treats a failed overlay install as non-fatal and
+    // boots on, because the multiplayer entry point is a native UMG button, not ours. In a session
+    // like that every join budget was dead. This runs on the thread that drives the join.
+    coop::join_progress::MaybeTimeout();
+    coop::death_revive::Watchdog();
+}
+
+}  // namespace harness::pump

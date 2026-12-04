@@ -1,0 +1,290 @@
+// ue_wrap/actors/container_inventory.cpp -- see ue_wrap/actors/container_inventory.h.
+
+#include "ue_wrap/actors/container_inventory.h"
+
+#include "ue_wrap/actors/inventory.h"      // ResolveSaveSlot
+#include "ue_wrap/actors/prop.h"           // WalksToBase
+#include "ue_wrap/core/cached_obj_ref.h"
+#include "ue_wrap/core/class_resolve.h"
+#include "ue_wrap/core/component_calls.h"  // CallParamless
+#include "ue_wrap/core/log.h"
+#include "ue_wrap/core/object_index.h"
+#include "ue_wrap/core/reflection.h"
+#include "ue_wrap/core/reflection_props.h"
+
+#include <cstring>
+
+namespace ue_wrap::container_inventory {
+namespace {
+
+namespace R  = ue_wrap::reflection;
+namespace SR = ue_wrap::save_record;
+
+int32_t g_offInvIndex  = -2;  // propInventory_C.Index
+int32_t g_offInvPlayer = -2;  // propInventory_C.Player  -- the world-vs-PERSONAL discriminator
+int32_t g_offInvOwner  = -2;  // propInventory_C.Owner   -- the Aprop_container_C
+int32_t g_offGObjStack = -2;  // saveSlot_C.GObjStack
+int32_t g_offPropInv   = -2;  // prop_container_C.propInventory
+int32_t g_offCurrVol   = -2;  // propInventory_C.currVol
+int32_t g_offMaxVol    = -2;  // propInventory_C.maxVol  -- the capacity addObject's volume check reads
+int32_t g_offInvObj    = -2;  // propInventory_C.obj  -- set by init, never cleared
+int32_t g_offAllContainers = -2;  // mainGamemode_C.allContainers
+
+int32_t CachedOffset(int32_t& slot, void* cls, const wchar_t* name) {
+    if (slot == -2) {
+        slot = cls ? R::FindPropertyOffset(cls, name) : -1;
+        if (slot < 0)
+            UE_LOGW("container_inventory: could not resolve %ls -- the contents lane is inert for it", name);
+    }
+    return slot;
+}
+
+template <class T> T ReadAt(const void* base, int32_t off) {
+    T v{};
+    std::memcpy(&v, reinterpret_cast<const uint8_t*>(base) + off, sizeof(T));
+    return v;
+}
+
+// Looked up per use, one index lookup each, so a class not loaded yet is asked for again.
+void* ContainerClass() { return ue_wrap::object_index::ClassByName(L"prop_container_C"); }
+void* InventoryClass() { return ue_wrap::object_index::ClassByName(L"propInventory_C"); }
+
+}  // namespace
+
+bool IsContainer(void* actor) {
+    void* base = ContainerClass();
+    return base && actor && ue_wrap::prop::WalksToBase(R::ClassOf(actor), base);
+}
+
+bool IsInventory(void* obj) {
+    void* base = InventoryClass();
+    return base && obj && ue_wrap::prop::WalksToBase(R::ClassOf(obj), base);
+}
+
+void* InventoryOf(void* container) {
+    if (!container) return nullptr;
+    if (CachedOffset(g_offPropInv, R::ClassOf(container), L"propInventory") < 0) return nullptr;
+    void* inv = ReadAt<void*>(container, g_offPropInv);
+    return (inv && R::IsLive(inv)) ? inv : nullptr;
+}
+
+void* OwnerOf(void* inventory) {
+    if (!inventory) return nullptr;
+    if (CachedOffset(g_offInvOwner, R::ClassOf(inventory), L"Owner") < 0) return nullptr;
+    void* owner = ReadAt<void*>(inventory, g_offInvOwner);
+    return (owner && R::IsLive(owner)) ? owner : nullptr;
+}
+
+bool IsWorldInventory(void* inventory) {
+    if (!inventory) return false;
+    if (CachedOffset(g_offInvPlayer, R::ClassOf(inventory), L"Player") < 0) return false;
+    return ReadAt<uint8_t>(inventory, g_offInvPlayer) == 0;
+}
+
+namespace {
+
+// GObjStack[idx], the struct_mObject element: null when the save slot, the field or the index does not resolve.
+uint8_t* StackSlotAt(int32_t idx) {
+    if (idx < 0) return nullptr;
+    void* save = ue_wrap::inventory::ResolveSaveSlot();
+    if (!save) return nullptr;
+    if (CachedOffset(g_offGObjStack, R::ClassOf(save), L"GObjStack") < 0) return nullptr;
+    const SR::Arr stack = SR::ReadArr(save, g_offGObjStack);
+    if (idx >= stack.num) return nullptr;
+    return const_cast<uint8_t*>(stack.data) + static_cast<size_t>(idx) * SR::kMxStride;
+}
+
+}  // namespace
+
+uint8_t* ContentsSlot(void* inventory) {
+    if (!inventory) return nullptr;
+    if (CachedOffset(g_offInvIndex, R::ClassOf(inventory), L"Index") < 0) return nullptr;
+    return StackSlotAt(ReadAt<int32_t>(inventory, g_offInvIndex));
+}
+
+bool ReadStackCount(int32_t stackIndex, int32_t& count) {
+    count = 0;
+    uint8_t* const slot = StackSlotAt(stackIndex);
+    if (!slot) return false;
+    count = SR::ReadArr(slot, 0).num;   // struct_mObject.obj @ +0
+    return true;
+}
+
+bool ContainerStackIndex(const SR::SaveRecord& r, int32_t& index) {
+    if (!IsContainerRecord(r)) return false;
+    index = !r.ints.empty() && !r.ints[0].empty() ? r.ints[0][0] : 0;
+    return true;
+}
+
+namespace {
+
+// A bitfield bool of an object's class, read by byte and mask. Containers are several classes (a barrel, a crate, a
+// bin), so a few classes are kept; a class not kept is asked of reflection once and takes the oldest place.
+struct BoolField {
+    void* cls = nullptr;
+    int32_t off = -1;
+    uint8_t mask = 0;
+};
+struct BoolFields {
+    static constexpr size_t kKept = 8;
+    BoolField kept[kKept];
+    size_t next = 0;
+};
+
+bool ReadBool(BoolFields& fields, void* obj, const wchar_t* name, bool& out) {
+    void* const cls = R::ClassOf(obj);
+    BoolField* f = nullptr;
+    for (BoolField& k : fields.kept)
+        if (k.cls == cls) { f = &k; break; }
+    if (!f) {
+        f = &fields.kept[fields.next++ % BoolFields::kKept];
+        *f = BoolField{cls, -1, 0};
+        if (!R::FindBoolProperty(cls, name, f->off, f->mask)) f->off = -1;
+    }
+    if (f->off < 0 || f->mask == 0) return false;
+    out = (*(static_cast<const uint8_t*>(obj) + f->off) & f->mask) != 0;
+    return true;
+}
+
+}  // namespace
+
+bool ReadPutTerms(void* container, PutTerms& out) {
+    static BoolFields sInfinite, sLocked;
+    static int32_t sMaxVol = -2;
+    static ue_wrap::CachedObjRef sMailbox;   // the mailbox class, asked of the object index until it is found
+    out = PutTerms{};
+    void* const inv = InventoryOf(container);
+    if (!inv || CachedOffset(sMaxVol, R::ClassOf(inv), L"maxVol") < 0) return false;
+    PutTerms t{};
+    t.maxVol = ReadAt<float>(inv, sMaxVol);
+    if (!CurrentVolume(inv, t.currVol) || !ReadBool(sInfinite, inv, L"infinite", t.infinite) ||
+        !ReadBool(sLocked, container, L"locked", t.locked))
+        return false;
+    if (!sMailbox.Alive()) sMailbox.Set(ue_wrap::object_index::ClassByName(L"prop_mailbox_C"));
+    t.ownerIsMailbox = sMailbox.Alive() && ue_wrap::prop::WalksToBase(R::ClassOf(container), sMailbox.Raw());
+    out = t;
+    return true;
+}
+
+bool FilterHolds(void* inventory, void* cls, bool& holds) {
+    static int32_t sFilter = -2;
+    holds = false;
+    if (!inventory || !cls || CachedOffset(sFilter, R::ClassOf(inventory), L"filter") < 0) return false;
+    const SR::Arr filter = SR::ReadArr(inventory, sFilter);
+    for (int32_t i = 0; i < filter.num; ++i)
+        if (ReadAt<void*>(filter.data, i * static_cast<int32_t>(sizeof(void*))) == cls) { holds = true; break; }
+    return true;
+}
+
+bool ReadContents(void* inventory, std::vector<SR::SaveRecord>& out, size_t maxRecords,
+                  int32_t* countOut) {
+    if (countOut) *countOut = -1;
+    uint8_t* slot = ContentsSlot(inventory);
+    if (!slot) return false;
+    const SR::Arr objs = SR::ReadArr(slot, 0);  // struct_mObject.obj @ +0
+    if (countOut) *countOut = objs.num;
+    if (static_cast<size_t>(objs.num) > maxRecords) return false;
+    out.clear();
+    out.reserve(static_cast<size_t>(objs.num));
+    for (int32_t i = 0; i < objs.num; ++i) {
+        SR::SaveRecord r;
+        SR::ReadSaveRecord(objs.data + static_cast<size_t>(i) * SR::kSaveStride, r);
+        out.push_back(std::move(r));
+    }
+    return true;
+}
+
+// Lookup only: the classes a record names are resolved, and loaded when this peer has not loaded them, by the write
+// path (save_record::ClassesReady) before a received record is judged here, so a class that is still absent is not a
+// container this peer holds.
+bool IsContainerRecord(const SR::SaveRecord& r) {
+    if (r.className.empty()) return false;
+    void* const base = ContainerClass();
+    if (!base) return false;
+    void* const cls = ue_wrap::class_resolve::ResolveClass(r.className.c_str(), ue_wrap::class_resolve::AnyFamily(),
+                                                           ue_wrap::class_resolve::Load::LookupOnly).cls;
+    return cls && ue_wrap::prop::WalksToBase(cls, base);
+}
+
+bool CarriesInventoryIndex(const SR::SaveRecord& r) {
+    return !r.ints.empty() && !r.ints[0].empty() && r.ints[0][0] != -1;
+}
+
+void ClearInventoryIndex(SR::SaveRecord& r) {
+    if (r.ints.empty()) r.ints.resize(1);
+    if (r.ints[0].empty()) r.ints[0].resize(1);
+    r.ints[0][0] = -1;
+}
+
+// updateVolumesAndMass calls only Get Volume; the ejector checkObjectsVolume (which calls takeObj) is
+// not called. Each verb is looked up on the instance's own class through the memoised dispatch
+// lookup, which climbs to the class that declares it -- updateVolumesAndMass is declared only on
+// Aprop_container_C, and every real container is a subclass -- and holds its answer by the class's
+// slot and serial, so no function of a class that is gone is called.
+void RederiveShownState(void* container, void* inventory) {
+    void* const updateVol =
+        container ? R::FindDispatchFunctionCached(R::ClassOf(container), L"updateVolumesAndMass") : nullptr;
+    void* const recalcNames =
+        inventory ? R::FindDispatchFunctionCached(R::ClassOf(inventory), L"recalculateNames") : nullptr;
+    if ((container && !updateVol) || (inventory && !recalcNames)) {
+        static bool s_said = false;
+        if (!s_said) {
+            s_said = true;
+            UE_LOGW("container_inventory: re-derive verb MISSING (updateVolumesAndMass=%p recalculateNames=%p) "
+                    "-- applied contents will show a STALE currVol / names", updateVol, recalcNames);
+        }
+    }
+    // The volume sum reads the names array that recalculateNames rebuilds from the records,
+    // so the names come first.
+    if (recalcNames) ue_wrap::component_calls::CallParamless(inventory, recalcNames);
+    if (updateVol)   ue_wrap::component_calls::CallParamless(container, updateVol);
+}
+
+bool CurrentVolume(void* inventory, float& out) {
+    out = 0.f;
+    if (!inventory || CachedOffset(g_offCurrVol, R::ClassOf(inventory), L"currVol") < 0) return false;
+    out = ReadAt<float>(inventory, g_offCurrVol);
+    return true;
+}
+
+bool MaxVolume(void* inventory, float& out) {
+    out = 0.f;
+    if (!inventory || CachedOffset(g_offMaxVol, R::ClassOf(inventory), L"maxVol") < 0) return false;
+    out = ReadAt<float>(inventory, g_offMaxVol);
+    return true;
+}
+
+bool SetMaxVolume(void* inventory, float value) {
+    if (!inventory || CachedOffset(g_offMaxVol, R::ClassOf(inventory), L"maxVol") < 0) return false;
+    std::memcpy(reinterpret_cast<uint8_t*>(inventory) + g_offMaxVol, &value, sizeof(value));
+    return true;
+}
+
+// The host's world-settle edge: propInventory.init sets `obj` on its first line and nothing clears it,
+// so a live `obj` is the mark that a container's inventory has run its init.
+bool InventoryInitialized(void* container) {
+    void* const inv = InventoryOf(container);
+    if (!inv || CachedOffset(g_offInvObj, R::ClassOf(inv), L"obj") < 0) return false;
+    void* const obj = ReadAt<void*>(inv, g_offInvObj);
+    return obj && R::IsLive(obj);
+}
+
+bool AllContainersResolved(void* gamemode) {
+    return gamemode && CachedOffset(g_offAllContainers, R::ClassOf(gamemode), L"allContainers") >= 0;
+}
+
+// The gamemode's allContainers (each container adds itself at BeginPlay and leaves at its end): the
+// registry the host's world-settle edge counts against. Null and non-live entries are skipped.
+size_t AllContainers(void* gamemode, void** out, size_t cap) {
+    if (!gamemode || !out || cap == 0) return 0;
+    if (CachedOffset(g_offAllContainers, R::ClassOf(gamemode), L"allContainers") < 0) return 0;
+    const SR::Arr arr = SR::ReadArr(gamemode, g_offAllContainers);
+    size_t n = 0;
+    for (int32_t i = 0; i < arr.num && n < cap; ++i) {
+        void* const c = ReadAt<void*>(arr.data, i * static_cast<int32_t>(sizeof(void*)));
+        if (c && R::IsLive(c)) out[n++] = c;
+    }
+    return n;
+}
+
+}  // namespace ue_wrap::container_inventory

@@ -1,0 +1,97 @@
+// ue_wrap/devices/lightswitch.h -- standalone engine access for VOTV light groups
+// (Atrigger_lightRoot_C). Principle-7 engine-wrapper layer (no network/coop
+// state). coop::interactable_sync drives the sync through here.
+//
+// A light SWITCH (Alightswitch_C) is the user-facing toggle, but the
+// authoritative + save-persistent on/off state lives on the GROUP controller
+// Atrigger_lightRoot_C (its SetActive fans out to every AceilingLamp_C /
+// AambientLight_C in the group). Syncing at the lightRoot level captures EVERY
+// source (wall switch, power board, script) with one hook -- exactly as the RE
+// doc prescribes. Identity = the inherited AtriggerBase_C::Key.
+
+#pragma once
+
+#include <string>
+
+namespace ue_wrap::lightswitch {
+
+// Resolve Atrigger_lightRoot_C + the Key / IsActive offsets + the SetActive
+// UFunction. Idempotent; true once resolved. Game thread.
+bool EnsureResolved();
+
+// True iff `obj`'s class is trigger_lightRoot_C or a subclass. False if not yet
+// resolved.
+bool IsLightRoot(void* obj);
+
+// The light-group's AtriggerBase_C::Key as a wide string ("" on failure, L"None"
+// if unkeyed).
+std::wstring GetKeyString(void* root);
+
+// THE GROUP CARRIES THREE SEPARATE BOOLS, bytecode-measured and easy to confuse:
+//   isActive     -- the group's LIVE on/off. `updLig()` pushes it to every lamp in
+//                   `lights[]` / `ambs[]`. This is the bit a player sees.
+//   active       -- an ENABLE GATE, not a state. `runTrigger(owner,0)` opens with
+//                   `IFNOT(active) POP`, so with the gate shut a switch press flips the
+//                   switch and moves NO lights. Save-persistent; the base power panel's
+//                   lights breaker drives it (powerControl.buttonsVisibility).
+//   buffIsActive -- the SAVED copy of the live state; `loadAft` runs
+//                   `isActive := buffIsActive; updLig()`.
+// FName lookup is case-insensitive, so L"IsActive" resolves the live state and L"Active"
+// resolves the GATE. They are different properties; do not let the near-collision fuse them.
+
+// Read the group's `isActive` bool into `on` -- the LIVE state. False if the read could
+// not be made (null / not resolved); leaves `on` untouched on failure.
+bool TryReadActive(void* root, bool& on);
+
+// A note the resolve depends on: `setActive` writes the ENABLE GATE (`active`) and nothing
+// else -- the whole blueprint body is one `EX_LetBool`, so it never touches `isActive`, never
+// calls `updLig()` and moves no lamps. What drives the lamps is `runTrigger(owner, 1)` for
+// absolute ON and `runTrigger(owner, 2)` for absolute OFF, both ungated and both calling
+// `updLig()`; index 0 is the gated toggle a switch uses. EnsureResolved still looks the
+// function up, as the class-shape check that the group really is a lightRoot.
+
+// --- The light SWITCH (Alightswitch_C) -- the user-facing flip toggle ---------
+// lightRoot.SetActive (and the switch's player_use/use) are all BP-INTERNAL, so a POST
+// observer never fires on a real flip. The only observable edge is
+// the player's InpActEvt_use input action (coop::interactable_sync hooks it + reads
+// lookAtActor). Syncing the SWITCH (not just the lightRoot) lets the RECEIVER replay the
+// switch's use() so the switch FLIPS VISUALLY on the peer too -- use() flips the switch's
+// `bool A` (its mesh state) AND fans out to the lights in one BP call. Identity = the
+// switch's own AtriggerBase_C::Key (deterministic placed-trigger key, cross-peer stable).
+bool EnsureSwitchResolved();
+bool IsLightSwitch(void* obj);              // class == lightswitch_C or subclass
+std::wstring GetSwitchKeyString(void* sw);  // the switch's AtriggerBase_C::Key
+bool TryReadSwitchA(void* sw, bool& on);    // the switch's flip state (bool A)
+bool CallUse(void* sw);                     // use() -- flips the switch visual + the lights
+
+// The group a switch fires: its `objects[0]` (the inherited triggerBase_C::objects, which use() reads
+// and casts to the trigger interface), when that is a light root. Game thread. Null otherwise.
+void* SwitchRoot(void* sw);
+
+// --- The GROUP as a synced entity -----------------------------------------------------
+// The switch lane above syncs `A`, which use() sets from its OWN toggle -- presentation.
+// The GROUP's live state is trigger_lightRoot_C::isActive, and until now nothing on either
+// peer owned or reconciled it. These are the primitives the group lane drives it with.
+
+// runTrigger(owner, index) on a lightRoot. The BP switches on index:
+//   0 -> `IFNOT(active) POP` then isActive := !isActive; updLig()   (the GATED toggle a switch uses)
+//   1 -> isActive := true;  updLig()                                 (absolute ON,  UNGATED)
+//   2 -> isActive := false; updLig()                                 (absolute OFF, UNGATED)
+// `owner` is written into the ubergraph frame and never read on any path, so we pass the
+// root itself rather than inventing a caller. Game thread. False on null/unresolved.
+bool CallRunTrigger(void* root, int32_t index);
+
+// Drive the group to `on` ABSOLUTELY, through the game's own verb (index 1/2). Ungated on
+// purpose: a receiver must land the authority's state even where its own gate is shut --
+// that gate governs LOCAL presses, not what this peer is told the world looks like.
+bool ApplyGroupState(void* root, bool on);
+
+// The group's breaker (`active`): runTrigger's index 0 toggles only while it is set, and the absolute
+// setters ignore it. Read by name; false when it did not resolve. Game thread.
+bool TryReadBreaker(void* root, bool& open);
+
+// The group's own setActive(bool), the verb that sets its breaker. Game thread. False on
+// null/unresolved.
+bool CallSetBreaker(void* root, bool open);
+
+}  // namespace ue_wrap::lightswitch
