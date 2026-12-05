@@ -23,6 +23,15 @@
 - Several other story, signal, and player-triggered encounters have incomplete coverage. The detailed event audit contains spoilers. [Event audit](https://github.com/XaxXax228/MultiVoid-Experimental/blob/v0.9.60318/EVENT_SYNC_AUDIT.md)
 - Everyone in a lobby needs build **60318** and **Voices of the Void 0.9.0n**. The Linux installer uses Wine or Proton. Linux gameplay was outside this release's Windows multiplayer tests.
 
+### Multiplayer follow-up
+
+A host and guest ran the released b60318 DLL in isolated 0.9.0n games with 70 ms outbound delay and 1% packet loss per peer. The test fired the stock story rows directly and exercised their location triggers where applicable. [Story event names and days](https://votv-ru.fandom.com/ru/wiki/События/Сюжетные_события)
+
+- **Falling Sky (Gray Cloaking Panel).** After a host-triggered fall, the resulting plate appeared on both peers and settled in the same position. The fall controller and impact flash appeared only on the host. The landed plate's native Use action started its surface-capture animation and sound only on the interacting peer, in both directions. [Gray Cloaking Panel](https://voicesofthevoid.wiki.gg/wiki/Events/Random#Gray_Cloaking_Panel)
+- **Day 37, Peeking UFO.** The guest entered the trigger in the signal room while the host stayed outside it. The UFO appeared and flew away in the host's world. The guest had no UFO actor throughout the encounter.
+- **Day 38, Rozital ship.** The mothership appeared and its hull moved on the host. The guest had no mothership actor during the observed flyover.
+- **Day 39, Opening of the Hole.** A guest entering the trigger started the scene on the host. Both peers received the surface device and four beacons. The bottom chamber and patrol controller were present only on the host.
+
 # 0.9.60317
 
 - Share microwave presets, door, power, countdown, and cooking results. The host runs the stock cooking logic.
