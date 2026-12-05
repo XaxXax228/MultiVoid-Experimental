@@ -59,6 +59,7 @@ long long g_lastDetectMs    = 0;
 // broadcasts. Cheap: a slot pointer read, no object-array walk.
 bool      g_haveHostFog        = false;  // received >=1 host fog state
 bool      g_lastHostFogActive  = false;  // host's last-known rolling-fog presence (kFogActive)
+bool      g_appliedSuperFog    = false;
 long long g_lastReconcileMs    = 0;
 
 long long NowMs() {
@@ -137,6 +138,7 @@ void ReadHostFogState(void* cycle, coop::net::WeatherStatePayload& out) {
     // receiver then skips the actor snap.
     auto* b = reinterpret_cast<uint8_t*>(cycle);
     out.finalFogDensity = *reinterpret_cast<float*>(b + P::off::AdaynightCycle_finalFogDensity);
+    out.thickFog = *reinterpret_cast<float*>(b + P::off::AdaynightCycle_thickFog);
     void* actor = *reinterpret_cast<void**>(b + P::off::AdaynightCycle_fogEventObject);
     if (actor && R::IsLive(actor)) {
         auto* ab = reinterpret_cast<uint8_t*>(actor);
@@ -202,17 +204,18 @@ void ApplyFromHost(void* cycle, const coop::net::WeatherStatePayload& payload) {
                 payload.fogAlpha, payload.fogStrength, payload.finalFogDensity);
     }
 
-    // Super fog: clear-only (destroy a stray when the host has none). The spawn is deferred: the
-    // super-fog actor owns a UFO encounter, and its spawn was not reliably reproducible in the
-    // probe. A bounded loop, since the by-class find returns one.
-    if (!hostSuperActive) {
-        for (int k = 0; k < 8; ++k) {
-            void* sf = ue_wrap::world_singleton::Find(P::name::SuperFogClass);
-            if (!sf || !R::IsLive(sf)) break;
-            E::DestroyActor(sf);
-            UE_LOGI("weather_fog: host CLEAR -> destroyed stray client super-fog actor");
-        }
+    // The guest may already have rolled super fog before connecting. Its native
+    // controller would drive density and roll a visitor even while the host is foggy.
+    bool removedSuperFog = false;
+    for (int k = 0; k < 8; ++k) {
+        void* actor = ue_wrap::world_singleton::Find(P::name::SuperFogClass);
+        if (!actor || !R::IsLive(actor) || !E::DestroyActor(actor)) break;
+        removedSuperFog = true;
     }
+    if (hostSuperActive || g_appliedSuperFog || removedSuperFog) {
+        *reinterpret_cast<float*>(b + P::off::AdaynightCycle_thickFog) = payload.thickFog;
+    }
+    g_appliedSuperFog = hostSuperActive;
 
     // The base ambient height-fog density: snap to the host's value unconditionally (also when
     // the host is clear), then push it into the height-fog component. The cycle's clear-weather
@@ -280,6 +283,7 @@ void OnDisconnect() {
     g_isClient.store(false, std::memory_order_release);
     g_haveHostFog       = false;  // the next session re-learns the host's fog state
     g_lastHostFogActive = false;
+    g_appliedSuperFog   = false;
     g_lastReconcileMs   = 0;
     // The installed and registered flags stay set across sessions: the spawnFog function is
     // stable (the same class) and the interceptor self-gates at runtime on the role, which

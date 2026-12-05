@@ -14,6 +14,7 @@
 // population. The jellyfish path's spawn makes seven fish inside its graph, and the host's are
 // mirrored through the source-gated catch, so a client's own, its 18:00 roll's, is refused.
 
+#include "ue_wrap/engine/engine.h"
 #include "coop/world/spawn_authority.h"
 
 #include "coop/config/config.h"
@@ -41,6 +42,7 @@ std::atomic<coop::net::Session*> g_session{nullptr};
 // The facts rows: the body a client must not run, named by its class and its function. The function
 // is spelled as the live header dump spells it; names compare without case.
 UE_FACT_FN(kRowSpawnMushroomMaster, "spawn_authority", L"mushroomMaster_C", L"Spawn", Declared);
+UE_FACT_FN(kWarBegin, "spawn_authority", L"event_fossilBoarWar_C", L"ReceiveBeginPlay", Declared);
 UE_FACT_FN(kFleshRainBegin, "spawn_authority", L"event_fleshRain_C", L"ReceiveBeginPlay", Declared);
 UE_FACT_FN(kBlackFogGhost, "spawn_authority", L"blackFog_C", L"spawnGhost", Declared);
 UE_FACT_FN(kRowSpawnMushroomSpawner, "spawn_authority", L"mushroomSpawner_C", L"Spawn", Declared);
@@ -130,6 +132,7 @@ UE_FACT_FN(kRowTreeWake, "spawn_authority", L"prop_xmastree_C", L"woken", Declar
 UE_FACT_FN(kRowTreeKrampus, "spawn_authority", L"prop_xmastree_C", L"spawnKrampus", Declared);
 UE_FACT_FN(kRowErieToy, "spawn_authority", L"prop_eriePlush_C", L"ExecuteUbergraph_prop_eriePlush", Declared);
 UE_FACT_FN(kRowErieChop, "spawn_authority", L"erieChop_C", L"ExecuteUbergraph_erieChop", Declared);
+UE_FACT_FN(kEvilSignalTick, "spawn_authority", L"theEvil_C", L"ReceiveTick", Declared);
 
 // The toy's transformation and its latent resumes eventually spawn the character, award
 // liveErie and consume the toy. The chop's BeginPlay starts the event and its late
@@ -170,6 +173,7 @@ constexpr Row kRows[] = {
     {&kRowUfoPillGamemode,                "gamemode.ufo_pill"},
     {&kRowUfoJoelGamemode,                "gamemode.ufo_joel"},
     {&kRowUfoMidasGamemode,               "gamemode.ufo_midas"},
+    {&kWarBegin, "fossilBoarWar.ReceiveBeginPlay"},
     {&kFleshRainBegin, "fleshRain.ReceiveBeginPlay"},
     {&kBlackFogGhost, "blackFog.spawnGhost"},
     {&kRowSpawnMushroomMaster,            "mushroomMaster.Spawn"},
@@ -290,6 +294,10 @@ constexpr Row kRows[] = {
     {&kRowTrySpawnHerbOutsideChurch,      "outsideChurch.trySpawnHerb"},
     {&kRowErieToy,                        "eriePlush.transform", kErieToyEntries, std::size(kErieToyEntries)},
     {&kRowErieChop,                       "erieChop.spawn", kErieChopEntries, std::size(kErieChopEntries)},
+    // A joining client's save can restore an active controller. Its tick checks local
+    // signal copies on expiry and awards reputation or starts the ending. The host
+    // owns both the deadline and the decision about whether any copies survived.
+    {&kEvilSignalTick,                    "theEvil.ReceiveTick"},
 };
 constexpr int kRowCount = static_cast<int>(std::size(kRows));
 constexpr int kTagBase = 0x53410000;   // 'SA', then the row
@@ -311,6 +319,9 @@ SG::Verdict OnRowPre(const SG::Call& call) {
         const auto* end = watch.entries + watch.entryCount;
         if (std::find(watch.entries, end, entry) == end) return SG::Verdict::Run;
     }
+    // A client day/night roll can still construct an empty controller. Its normal
+    // self-destruction is inside the refused spawn graph, so expire this copy.
+    if (kRows[row].row == &kWarBegin) ue_wrap::engine::SetActorLifeSpan(call.object, 0.1f);
     const std::uint64_t n = ++g_refused[row];
     if ((n & (n - 1)) == 0)
         UE_LOGI("spawn_authority[%s]: client-refuse %p (call #%llu)", kRows[row].tag, call.object,

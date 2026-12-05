@@ -31,7 +31,7 @@ inline constexpr uint32_t kMagic = 0x564D5450u;
 // This file is past the 1500-line hard cap and stays there: it is the single-feature exception the
 // rule names. One wire format, whose enum, payload structs and static_asserts are read together;
 // splitting it would put a kind's number in one file and its bytes in another.
-inline constexpr uint16_t kProtocolVersion = 60317;
+inline constexpr uint16_t kProtocolVersion = 60318;
 
 // Default LAN port (overridable via multivoid.ini "net.port=").
 inline constexpr uint16_t kDefaultPort = 47621;
@@ -3939,8 +3939,9 @@ struct WeatherStatePayload {
     float    windTargetX;       // AdirectionalWind_C::windTarget->RelativeLocation.X
     float    windTargetY;       //                                              .Y
     float    windTargetZ;       //                                              .Z
+    float    thickFog;          // daynightCycle's density target, written by the host super fog
 };
-static_assert(sizeof(WeatherStatePayload) == 68, "WeatherStatePayload must be 68 bytes");
+static_assert(sizeof(WeatherStatePayload) == 72, "WeatherStatePayload must be 72 bytes");
 static_assert(sizeof(WeatherStatePayload) <= 256 - 20 - 8,
               "WeatherStatePayload must fit in one reliable datagram");
 

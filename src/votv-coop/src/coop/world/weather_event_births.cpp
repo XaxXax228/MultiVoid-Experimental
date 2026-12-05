@@ -37,12 +37,13 @@ bool g_namesMinted   = false;   // the two class FNames resolved (GT-only mint)
 // The suppressed birth classes, matched by FName index (int compares on the
 // hot path -- FinishSpawningActor fires for EVERY actor spawn, so no string
 // build here). Index 0..1: weatherFogController_C / blackFog_C.
-constexpr int kNumClasses = 3;
+constexpr int kNumClasses = 4;
 R::FName g_classNames[kNumClasses] = {};
 const wchar_t* const kClassNameStrs[kNumClasses] = {
     P::name::WeatherFogControllerClass, // L"weatherFogController_C"
     P::name::BlackFogClass,             // L"blackFog_C"
     L"event_fleshRain_C",               // the host alone runs the clump spawn loop
+    P::name::SuperFogClass,             // the host owns the visitor roll; guests receive the density target
 };
 
 // Rate-latched suppression log (a stuck roll cannot spam the log).

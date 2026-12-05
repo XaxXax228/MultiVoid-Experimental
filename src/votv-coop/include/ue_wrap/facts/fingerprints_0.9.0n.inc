@@ -2,6 +2,15 @@
 // mod's capture on that build (docs/bytecode-fingerprint.md); do not edit. Included by the census.
 inline constexpr const char* kRefBuild = "0.9.0n";
 inline constexpr RefFn kRefFns[] = {
+    {L"thedoor_c", L"open", L"thedoor_c.open", 0x6a2d5d90ab51fa2dull, 0xc3d52fa4f396d0e8ull},
+    {L"thedoor_c", L"close", L"thedoor_c.close", 0x6a2d5d90ab51fa2dull, 0x73476ab600de74c9ull},
+    {L"thedoor_c", L"tp", L"thedoor_c.tp", 0xa597ab5d06c5d2c9ull, 0x6fa56ed53bb0c976ull},
+    {L"gearer_c", L"gen_gear", L"gearer_c.gen_gear", 0x6a2d5d90ab51fa2dull, 0x4cfde9202ac177d0ull},
+    {L"gearer_c", L"runtrigger", L"gearer_c.runtrigger", 0xce1a7ca786fd2555ull, 0x1716513403545b6bull},
+    {L"thedoor_c", L"bndevt__thedoor_sphere_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", L"thedoor_c.bndevt__thedoor_sphere_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", 0x068571522f5f0453ull, 0xf3e0b20ee70d1e48ull},
+    {L"thedoor_c", L"bndevt__thedoor_sphere1_k2node_componentboundevent_1_componentbeginoverlapsignature__delegatesignature", L"thedoor_c.bndevt__thedoor_sphere1_k2node_componentboundevent_1_componentbeginoverlapsignature__delegatesignature", 0x068571522f5f0453ull, 0xf3e0b20ee70d1e48ull},
+    {L"theevil_c", L"receivetick", L"theevil_c.receivetick", 0x6082ffdfa2cda429ull, 0xd27699068cd4f361ull},
+    {L"event_fossilboarwar_c", L"receivebeginplay", L"event_fossilboarwar_c.receivebeginplay", 0x6a2d5d90ab51fa2dull, 0x1e5c84fab5bc9f7eull},
     {L"prop_microwave_c", L"actionoptionindex", L"prop_microwave_c.actionoptionindex", 0x5a7351a33bbf62a6ull, 0x875142241ae1724dull},
     {L"prop_microwave_c", L"wave", L"prop_microwave_c.wave", 0x6a2d5d90ab51fa2dull, 0x252e3a4f05ae6b8aull},
     {L"prop_popcorn_c", L"microwave", L"prop_popcorn_c.microwave", 0xcfef0b5cd644a379ull, 0x5cc4b7bf42205cfaull},

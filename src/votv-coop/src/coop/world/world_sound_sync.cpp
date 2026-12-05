@@ -43,7 +43,7 @@ namespace H = ue_wrap::ufunction_hook;
 UE_FACT_FN(kRowPlaySound2D, "world_sound_sync", L"GameplayStatics", L"PlaySound2D", Dispatch);
 UE_FACT_FN(kRowKnock, "world_sound_sync", L"kocker_C", L"knock", Declared);
 UE_FACT_FN(kRowRoar, "world_sound_sync", L"trigger_bigmRoar_C", L"runTrigger", Declared);
-UE_FACT_FN(kRowToeSound, "world_sound_sync", L"trigger_sound_C", L"runTrigger", Declared);
+UE_FACT_FN(kRowPlacedSound, "world_sound_sync", L"trigger_sound_C", L"runTrigger", Declared);
 UE_FACT_FN(kAttachedSound, "world_sound_sync", L"GameplayStatics", L"SpawnSoundAttached", Declared);
 
 // As the sky's own calls play them.
@@ -77,10 +77,15 @@ uint32_t g_lastKnockReceived = 0;
 ue_wrap::CachedObjRef g_knockSound;
 ue_wrap::CachedObjRef g_knockAttenuation;
 bool g_roarWatch = false;
-bool g_toeWatch = false;
-constexpr uint32_t kToeCue = 123;  // 123/124, after tower state (120) and the two locker effects (121/122)
-constexpr const wchar_t* kToeSoundKeys[] = {L"Wdo_w8zkMfhMS4t_OTnddw", L"vibiRAzZMlcJgp8d0xBnqQ"};
-uint32_t g_lastToe[2]{};
+bool g_placedSoundWatch = false;
+constexpr uint32_t kFirstPlacedSoundCue = 123;  // 123/124 toe trap, 125 shack howl
+constexpr uint32_t kHoofprintsSound = 2;
+constexpr const wchar_t* kHoofprintsBoxKey = L"Qq7kBcfAC7lwu3eckjDH3g";
+constexpr const wchar_t* kPlacedSoundKeys[] = {
+    L"Wdo_w8zkMfhMS4t_OTnddw", L"vibiRAzZMlcJgp8d0xBnqQ", L"Fx4kclR7D-t9gbcAVP2J_w",
+};
+uint32_t g_lastPlacedSound[std::size(kPlacedSoundKeys)]{};
+uint32_t g_hoofprintsSent = 0;
 void* g_applyingRoar = nullptr;
 uint32_t g_lastRoar = 0, g_earthSent = 0, g_lastEarth = 0;
 constexpr uint32_t kAlienJumpSound = 105;
@@ -186,9 +191,9 @@ void PlayRoar(const coop::net::EventCuePayload& p) {
     }
 }
 
-// The toe trap's two positional components already own the pitch, attenuation and delay.
-// Relay the native activation edges, including the one reached by the delayed trigger.
-void OnToePost(const ue_wrap::script_gate::Call& call) {
+// The placed audio components own the position, pitch and attenuation. Replay each native
+// activation edge, including the toe trap's delayed sound and the shack box's one shot.
+void OnPlacedSoundPost(const ue_wrap::script_gate::Call& call) {
     auto* s = g_session.load(std::memory_order_acquire);
     if (!s || s->role() != coop::net::Role::Host || !s->AnyWorldReadyPeer() ||
         ue_wrap::world_identity::WorldOf(call.object) != ue_wrap::world_identity::CurrentWorld()) return;
@@ -196,34 +201,48 @@ void OnToePost(const ue_wrap::script_gate::Call& call) {
     const int offset = index.Of(call.function);
     if (offset < 0 || !call.locals || *reinterpret_cast<const int32_t*>(call.locals + offset) != 0) return;
     const auto name = R::NameOf(call.object);
-    if (!R::NameEquals(name, L"trigger_sound2") && !R::NameEquals(name, L"trigger_sound_2")) return;
-    for (uint32_t i = 0; i < std::size(kToeSoundKeys); ++i) {
-        if (call.object != ue_wrap::keyed_objects::Resolve(kToeSoundKeys[i])) continue;
-        auto& sequence = g_c.toeSent[i];
+    const bool hoofprints = R::NameEquals(name, L"trigger_sound3_2");
+    if (!hoofprints && !R::NameEquals(name, L"trigger_sound2") && !R::NameEquals(name, L"trigger_sound_2")) return;
+    if (hoofprints) {
+        static R::ParamOffset owner(L"owner");
+        const int offset = owner.Of(call.function);
+        void* box = ue_wrap::keyed_objects::Resolve(kHoofprintsBoxKey);
+        if (offset < 0 || !box || *reinterpret_cast<void* const*>(call.locals + offset) != box) return;
+    }
+    for (uint32_t i = 0; i < std::size(kPlacedSoundKeys); ++i) {
+        if ((i == kHoofprintsSound) != hoofprints ||
+            call.object != ue_wrap::keyed_objects::Resolve(kPlacedSoundKeys[i])) continue;
+        auto& sequence = hoofprints ? g_hoofprintsSent : g_c.toeSent[i];
         if (!++sequence) ++sequence;
-        const coop::net::EventCuePayload cue{kToeCue + i, 0.f, 0.f, 0.f, sequence};
-        if (s->SendReliable(coop::net::ReliableKind::EventCue, &cue, sizeof(cue)))
-            UE_LOGI("world_sound: toeStab native sound %u sent (%u)", i, sequence);
+        const coop::net::EventCuePayload cue{kFirstPlacedSoundCue + i, 0.f, 0.f, 0.f, sequence};
+        if (s->SendReliable(coop::net::ReliableKind::EventCue, &cue, sizeof(cue))) {
+            if (hoofprints) UE_LOGI("world_sound: Howling Hoofprints sound sent (%u)", sequence);
+            else UE_LOGI("world_sound: toeStab native sound %u sent (%u)", i, sequence);
+        }
         return;
     }
 }
 
-void PlayToe(const coop::net::EventCuePayload& p) {
-    const auto i = p.cueId - kToeCue;
-    if (!Newer(p.occurrence, g_lastToe[i])) return;
-    void* actor = ue_wrap::keyed_objects::Resolve(kToeSoundKeys[i]);
+void PlayPlacedSound(const coop::net::EventCuePayload& p) {
+    const auto i = p.cueId - kFirstPlacedSoundCue;
+    if (!Newer(p.occurrence, g_lastPlacedSound[i])) return;
+    void* actor = ue_wrap::keyed_objects::Resolve(kPlacedSoundKeys[i]);
     if (!actor || !R::NameEquals(R::NameOf(R::ClassOf(actor)), L"trigger_sound_C") ||
         !coop::net_pump::IsInAnnouncedWorld(actor)) {
-        UE_LOGW("world_sound: toeStab native sound %u (%u) could not resolve key '%ls' in the ready world",
-                i, p.occurrence, kToeSoundKeys[i]);
+        UE_LOGW("world_sound: placed sound %u (%u) could not resolve key '%ls' in the ready world",
+                i, p.occurrence, kPlacedSoundKeys[i]);
         return;
     }
     ue_wrap::ParamFrame frame(R::FindDispatchFunctionCached(R::ClassOf(actor), L"runTrigger"));
     if (!frame.valid() || !frame.Set<int32_t>(L"index", 0)) return;
-    g_lastToe[i] = p.occurrence;
+    g_lastPlacedSound[i] = p.occurrence;
     if (ue_wrap::Call(actor, frame)) {
-        ++g_c.toePlayed[i];
-        UE_LOGI("world_sound: toeStab native sound %u dispatched (%u)", i, p.occurrence);
+        if (i == kHoofprintsSound) {
+            UE_LOGI("world_sound: Howling Hoofprints sound dispatched (%u)", p.occurrence);
+        } else {
+            ++g_c.toePlayed[i];
+            UE_LOGI("world_sound: toeStab native sound %u dispatched (%u)", i, p.occurrence);
+        }
     }
 }
 
@@ -441,8 +460,8 @@ void Install(coop::net::Session* session) {
         g_knockWatch = ue_wrap::script_gate::WatchName(kRowKnock, 0x4b4e4f43, nullptr, &OnKnockPost);
     if (!g_roarWatch)
         g_roarWatch = ue_wrap::script_gate::WatchName(kRowRoar, 0x524f4152, &OnRoarPre, &OnRoarPost);
-    if (!g_toeWatch && session && session->role() == coop::net::Role::Host)
-        g_toeWatch = ue_wrap::script_gate::WatchName(kRowToeSound, 0x544f4553, nullptr, &OnToePost);
+    if (!g_placedSoundWatch && session && session->role() == coop::net::Role::Host)
+        g_placedSoundWatch = ue_wrap::script_gate::WatchName(kRowPlacedSound, 0x544f4553, nullptr, &OnPlacedSoundPost);
     InstallHook();
     const bool connected = session && session->connected();
     // The two sounds are found on either role: the host compares them in its hook, a client plays them for a cue.
@@ -540,9 +559,9 @@ bool OnCue(const coop::net::EventCuePayload& p) {
         if (s && s->connected() && s->role() == coop::net::Role::Client) PlayRoar(p);
         return true;
     }
-    if (p.cueId >= kToeCue && p.cueId < kToeCue + std::size(kToeSoundKeys)) {
+    if (p.cueId >= kFirstPlacedSoundCue && p.cueId < kFirstPlacedSoundCue + std::size(kPlacedSoundKeys)) {
         auto* s = g_session.load(std::memory_order_acquire);
-        if (s && s->connected() && s->role() == coop::net::Role::Client) PlayToe(p);
+        if (s && s->connected() && s->role() == coop::net::Role::Client) PlayPlacedSound(p);
         return true;
     }
     if (p.cueId == kCueVentKnock) {
@@ -596,7 +615,8 @@ void OnDisconnect() {
     g_fleshSent = g_fleshReceived = 0;
     g_jumpSent = g_jumpReceived = 0;
     g_lastRoar = g_lastEarth = g_earthSent = 0;
-    g_lastToe[0] = g_lastToe[1] = 0;
+    std::fill_n(g_lastPlacedSound, std::size(g_lastPlacedSound), 0u);
+    g_hoofprintsSent = 0;
     g_lastKnockSent = 0;
     g_lastKnockReceived = 0;
     g_knockSound.Reset();

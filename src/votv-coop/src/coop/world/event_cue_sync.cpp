@@ -9,7 +9,10 @@
 #include "coop/world/treehouse_sync.h"
 #include "coop/world/agrav_sync.h"
 #include "coop/world/lake_glow_sync.h"
+#include "coop/world/arir_visit_sync.h"
 #include "coop/world/tower_poof_sync.h"
+#include "coop/world/white_door_sync.h"
+#include "coop/world/gear_event_sync.h"
 #include "coop/world/black_fog_sync.h"
 
 #include "coop/net/protocol.h"
@@ -297,9 +300,12 @@ void Install(coop::net::Session* session) {
     coop::treehouse_sync::Install(session);
     coop::agrav_sync::Install(session);
     coop::lake_glow_sync::Install(session);
+    coop::arir_visit_sync::Tick(session);
     coop::locker_effects::Tick(session);
     coop::ambient_witness::Tick(session);
     coop::tower_poof_sync::Install(session);
+    coop::white_door_sync::Tick(session);
+    coop::gear_event_sync::Tick(session);
     coop::black_fog_sync::Tick(session);
     g_session.store(session, std::memory_order_release);
     SyncWorld();
@@ -318,6 +324,7 @@ void OnReliable(const coop::net::EventCuePayload& payload) {
     if (coop::treehouse_sync::OnCue(payload)) return;
     if (coop::agrav_sync::OnCue(payload)) return;
     if (coop::lake_glow_sync::OnCue(payload)) return;
+    if (coop::arir_visit_sync::OnCue(payload)) return;
     if (coop::tower_poof_sync::OnCue(payload)) return;
     if (coop::black_fog_sync::OnCue(payload)) return;
     if (coop::vent_crawler_sync::OnCue(payload)) return;  // a crawl's start
@@ -404,7 +411,10 @@ void QueueConnectBroadcastForSlot(int peerSlot) {
     coop::agrav_sync::OnJoin(peerSlot);
     coop::ambient_witness::OnJoin(peerSlot);
     coop::lake_glow_sync::OnJoin(peerSlot);
+    coop::arir_visit_sync::OnJoin(peerSlot);
     coop::tower_poof_sync::OnJoin(peerSlot);
+    coop::white_door_sync::OnJoin(peerSlot);
+    coop::gear_event_sync::OnJoin(peerSlot);
     coop::black_fog_sync::OnJoin(peerSlot);
     SyncWorld();
     struct Ctx { coop::net::Session* s; int slot; void* world; };
@@ -441,9 +451,12 @@ void OnDisconnect() {
     coop::treehouse_sync::Reset();
     coop::agrav_sync::Reset();
     coop::lake_glow_sync::Reset();
+    coop::arir_visit_sync::Reset();
     coop::locker_effects::Reset();
     coop::ambient_witness::Reset();
     coop::tower_poof_sync::Reset();
+    coop::white_door_sync::Reset();
+    coop::gear_event_sync::Reset();
     coop::black_fog_sync::Reset();
     g_session.store(nullptr, std::memory_order_release);
     g_born.clear();

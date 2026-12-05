@@ -257,6 +257,9 @@ set(VOTVCOOP_SOURCES
     src/coop/world/agrav_sync.cpp
     src/coop/world/lake_glow_sync.cpp
     src/coop/world/tower_poof_sync.cpp
+    src/coop/world/arir_visit_sync.cpp
+    src/coop/world/white_door_sync.cpp
+    src/coop/world/gear_event_sync.cpp
     src/coop/world/locker_scare.cpp
     src/coop/world/locker_effects.cpp
     src/coop/world/ambient_witness.cpp

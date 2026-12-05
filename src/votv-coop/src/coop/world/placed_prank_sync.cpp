@@ -58,6 +58,9 @@ Box boxes[] = {
     {L"GKdnjdj1EhEDjzErjar31Q", L"event_wisps"},
     {L"JdVNPoywzckNBIiyQ9QEuQ", L"event_piramid"},
     {L"zJLy7BrtTtDMA8tdWvpGCg", L"event_toeStab"},
+    {L"Qq7kBcfAC7lwu3eckjDH3g", nullptr}, // The shack's native one-shot howl.
+    {L"nhA49gckUfCSX00yY2UQqA", L"event_arirShip"},
+    {L"_-2GwHTh7vyi7zr6Qn6CgA", L"event_obelisk"},
 };
 Clock::time_point next{};
 uint32_t world = 0;

@@ -166,6 +166,7 @@ constexpr const wchar_t* kHolidayTreeOutputs[] = {P::name::NpcClass_Tomtenisse, 
 constexpr const wchar_t* kGamemodeOutputs[] = {L"geomOcta_C", L"eg_C", L"ufo_ballfo_C", L"ufo_boofo_spawn1_C",
                                                L"ufo_pillfo_C", L"ufo_joel_C", L"theBody_C",
                                                P::name::NpcClass_Funguy, L"figura_C", nullptr};
+constexpr const wchar_t* kWarOutputs[] = {P::name::NpcClass_Fossilhound, nullptr};
 constexpr const wchar_t* kLockerOutputs[] = {L"lockerguy_C", nullptr};
 constexpr const wchar_t* kFunguyOutputs[] = {L"dirthole_C", nullptr};
 constexpr const wchar_t* kRakeOutputs[] = {ue_wrap::broom::kFurrowClass, nullptr};
@@ -186,6 +187,7 @@ constexpr ExSpawnSource kExSpawnSources[] = {
     {L"ticker_deerSpawner_C",    nullptr},          // the ambient deer
     {L"ticker_treeSpawner_C",    nullptr},          // the walking trees
     {L"prop_coingun_C",          nullptr},          // the sell gun's coin mint
+    {L"event_fossilBoarWar_C",   kWarOutputs}, // Gray boars already replicate through their keyed prop lane.
     {L"jellyfishPath_C",         nullptr},          // the space jellyfish's seven (world-actor lane)
     {L"trigger_eventer_C",       kEventerOutputs},  // the scheduler's dispatcher
     {L"mainGamemode_C",          kGamemodeOutputs}, // the night roll's Octa or egg, and the spawn menu's Octa

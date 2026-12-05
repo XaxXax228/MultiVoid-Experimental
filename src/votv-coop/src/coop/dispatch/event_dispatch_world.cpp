@@ -10,6 +10,8 @@
 #include "coop/comms/chat_sync.h"
 #include "coop/commands/command_sync.h"
 #include "coop/world/alarm_sync.h"
+#include "coop/world/white_door_sync.h"
+#include "coop/world/gear_event_sync.h"
 #include "coop/interactables/signal_sync.h"
 #include "coop/interactables/serverbox_sync.h"  // the host-authoritative signal-server state
 #include "coop/interactables/server_upgrade_sync.h"  // the servers' physical upgrades
@@ -104,7 +106,9 @@ bool HandleWorldEvent(const net::Session::ReliableMessage& msg) {
         }
         net::EventCuePayload ep{};
         std::memcpy(&ep, msg.payload, sizeof(ep));
-        if (!coop::ambient_witness::Take(ep, msg.payload, msg.payloadLen) &&
+        if (!coop::gear_event_sync::Take(ep, msg.payload, msg.payloadLen) &&
+            !coop::white_door_sync::Take(ep, msg.payload, msg.payloadLen) &&
+            !coop::ambient_witness::Take(ep, msg.payload, msg.payloadLen) &&
             !coop::locker_effects::Take(ep, msg.payload, msg.payloadLen)) coop::event_cue_sync::OnReliable(ep);
         break;
     }
@@ -520,7 +524,7 @@ bool HandleWorldEvent(const net::Session::ReliableMessage& msg) {
         // trust boundary in one check.
         const float vals[] = {
             p.rainStrength, p.rainLightningChance, p.rainDeactivateChance, p.rainWindSpeed,
-            p.rain, p.finalFogDensity, p.fogAlpha, p.fogStrength,
+            p.rain, p.finalFogDensity, p.fogAlpha, p.fogStrength, p.thickFog,
             p.windSpeedBg, p.windStrengthBg, p.windSpeedRain, p.windStrengthRain
         };
         bool bad = false;
