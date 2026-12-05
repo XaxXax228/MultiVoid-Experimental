@@ -98,7 +98,8 @@ inline Lane LaneForKind(ReliableKind k) {
     case ReliableKind::SaveTransferBegin: return Lane::Transfer;
     case ReliableKind::SaveTransferChunk: return Lane::Transfer;
     case ReliableKind::DevLoadFiller:     return Lane::Transfer;
-    case ReliableKind::DrawingImage:      return Lane::Transfer;
+    case ReliableKind::DrawingImage:
+    case ReliableKind::CloakingPanelImage: return Lane::Transfer;
     // These four rode High and now name an element, so they ride Default behind its spawn: a player
     // (ItemActivate, TeleportClient), a creature's Npc eid (PlayerHit) and an ignoreId (ExplosionSpawn).
     case ReliableKind::TeleportClient: return Lane::Default;

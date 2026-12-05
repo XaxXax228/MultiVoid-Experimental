@@ -98,6 +98,7 @@ constexpr ClientAuthorship AuthorshipOf(ReliableKind k) {
     case ReliableKind::WorkbenchCraft:
     case ReliableKind::MinerFarm:  // the handler permits only client intents on this edge
     case ReliableKind::Microwave:  // the handler permits only client intents on this edge
+    case ReliableKind::CloakingPanelIntent:
     case ReliableKind::WallBuildRequest:
     case ReliableKind::DeskPanelsIntent:
     case ReliableKind::PhysModsState:
@@ -213,6 +214,7 @@ constexpr ClientAuthorship AuthorshipOf(ReliableKind k) {
     case ReliableKind::SaveTransferChunk:
     case ReliableKind::TurbineState:
     case ReliableKind::WoodchipperState:
+    case ReliableKind::CloakingPanelImage:
     case ReliableKind::AtvHostState:
     case ReliableKind::SkySignalState:
     case ReliableKind::EmailAppend:

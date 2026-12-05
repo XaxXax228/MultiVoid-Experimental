@@ -12,6 +12,11 @@
 - Guests now see the fossil hounds in the random battle alongside the gray boars the host spawned.
 - A guest who joined an active special-signal countdown could run a second countdown. The host now owns expiry and cancellation. The guest receives the host's cancellation email.
 - The gear encounter now shows the same meshes in the same positions and plays the same loop. A guest waking locally can no longer clear the shared scene ahead of the host.
+- Guests can feed held items directly into the woodchipper. The grinding sound and particles follow the host.
+- The cloaking panel from Falling Sky shows the same captured surface, light fade, and sound when either player uses it. Guests joining later receive the last capture.
+- Day 37's Peeking UFO now appears and flies away for both players. Either player can activate it by entering the signal room.
+- Day 38's Rozital ship flyover and its sound follow the host's flight phase, including for guests who join during the event.
+- Day 39's Hole opening now shares the open entrance, lower chamber, patrol, and Igetis sequence. Guests can activate the opening from the signal room.
 
 ## Improved
 
@@ -19,18 +24,10 @@
 
 ## Known issues
 
+- The initial Falling Sky flash and nearby physics impulse follow the host's local scene.
 - Combat and targeting in the random battle, the optional visitor in super fog, and some photo, damage and reputation effects in the story encounters still need multiplayer verification.
 - Several other story, signal, and player-triggered encounters have incomplete coverage. The detailed event audit contains spoilers. [Event audit](https://github.com/XaxXax228/MultiVoid-Experimental/blob/v0.9.60318/EVENT_SYNC_AUDIT.md)
-- Everyone in a lobby needs build **60318** and **Voices of the Void 0.9.0n**. The Linux installer uses Wine or Proton. Linux gameplay was outside this release's Windows multiplayer tests.
-
-### Multiplayer follow-up
-
-A host and guest ran the released b60318 DLL in isolated 0.9.0n games with 70 ms outbound delay and 1% packet loss per peer. The test fired the stock story rows directly and exercised their location triggers where applicable. [Story event names and days](https://votv-ru.fandom.com/ru/wiki/События/Сюжетные_события)
-
-- **Falling Sky (Gray Cloaking Panel).** After a host-triggered fall, the resulting plate appeared on both peers and settled in the same position. The fall controller and impact flash appeared only on the host. The landed plate's native Use action started its surface-capture animation and sound only on the interacting peer, in both directions. [Gray Cloaking Panel](https://voicesofthevoid.wiki.gg/wiki/Events/Random#Gray_Cloaking_Panel)
-- **Day 37, Peeking UFO.** The guest entered the trigger in the signal room while the host stayed outside it. The UFO appeared and flew away in the host's world. The guest had no UFO actor throughout the encounter.
-- **Day 38, Rozital ship.** The mothership appeared and its hull moved on the host. The guest had no mothership actor during the observed flyover.
-- **Day 39, Opening of the Hole.** A guest entering the trigger started the scene on the host. Both peers received the surface device and four beacons. The bottom chamber and patrol controller were present only on the host.
+- Install the updated **0.9.60318** package on the host and all guests. It runs on **Voices of the Void 0.9.0n**. The Linux installer uses Wine or Proton. Linux gameplay was outside this release's Windows multiplayer tests.
 
 # 0.9.60317
 

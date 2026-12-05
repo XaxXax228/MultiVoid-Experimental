@@ -1,14 +1,12 @@
-// coop/interactables/woodchipper_sync.h -- a woodchipper's fuel and its on/off are the host's, and every peer shows them.
+// coop/interactables/woodchipper_sync.h -- peers show the host's fuel, power and grinding state.
 //
 // A woodchipper (woodchipper_C, a keyed prop_C) keeps `fuel` (0..100) and `active`. A gas can fills it through its
 // gascanFuel, the button flips `active` through its actionOptionIndex, and its own tick burns fuel while it spins and
 // switches it off at 0. The host's chipper is the machine: a client's copy runs no tick and no intake
 // (coop/interactables/woodchipper_gate), and what its player does at the machine is asked of the host.
 
-// HOST: every edge is announced by the game's own checkActive (every pour, every press with fuel in the tank, the burn's
-// switch-off) and by the button's body (a press at fuel 0 skips checkActive), so a script-gate POST on each puts the
-// chipper in the state table and marks it changed; one WoodchipperState per changed chipper leaves per tick. The burn
-// is the one thing nothing announces, so while a chipper's fuel moves it is sent again once a second.
+// HOST: checkActive, the button's body and chippingSnd mark a chipper changed on a script-gate POST.
+// One WoodchipperState per changed chipper leaves per tick, with a fuel poll once a second for the burn.
 
 #pragma once
 
@@ -19,10 +17,9 @@
 // intent is answered with the state, to the sender alone, whenever the host can name the chipper (a key that names none
 // has no state to send).
 
-// CLIENT: a state is written onto the copy (fuel and active), and when the on/off changed the game's own checkActive runs
-// on it, so the copy's motor, particles and sounds start as in single player; one for a chipper not resolved yet is
-// held, the newest per key, and the held keys are retried when the prop index moves. JOIN: the record lane carries a chipper's fuel with its
-// spawn; at the joiner's ready edge the host sends which chippers are on (`active` alone), after the record. Game thread.
+// CLIENT: the copy applies fuel, power and grinding. Power changes run checkActive, and a grinding change alone updates
+// the particles and grinding loop directly. An unresolved chipper holds the newest state for its key until the prop
+// index moves. JOIN: the record lane carries fuel with the spawn, then the host sends power and grinding. Game thread.
 
 namespace coop::net {
 class Session;
@@ -31,7 +28,7 @@ struct WoodchipperPayload;
 
 namespace coop::woodchipper_sync {
 
-// Store the session, register the host's two POST watches and requester_feedback's seams. Idempotent; called at each
+// Store the session, register the host's POST watches and requester_feedback's seams. Idempotent; called at each
 // session start.
 void Install(coop::net::Session* session);
 

@@ -13,6 +13,7 @@
 #include "coop/world/tower_poof_sync.h"
 #include "coop/world/white_door_sync.h"
 #include "coop/world/gear_event_sync.h"
+#include "coop/world/hole_story_sync.h"
 #include "coop/world/black_fog_sync.h"
 
 #include "coop/net/protocol.h"
@@ -306,6 +307,7 @@ void Install(coop::net::Session* session) {
     coop::tower_poof_sync::Install(session);
     coop::white_door_sync::Tick(session);
     coop::gear_event_sync::Tick(session);
+    coop::hole_story_sync::Tick(session);
     coop::black_fog_sync::Tick(session);
     g_session.store(session, std::memory_order_release);
     SyncWorld();
@@ -327,6 +329,7 @@ void OnReliable(const coop::net::EventCuePayload& payload) {
     if (coop::arir_visit_sync::OnCue(payload)) return;
     if (coop::tower_poof_sync::OnCue(payload)) return;
     if (coop::black_fog_sync::OnCue(payload)) return;
+    if (coop::hole_story_sync::OnCue(payload)) return;
     if (coop::vent_crawler_sync::OnCue(payload)) return;  // a crawl's start
     if (coop::weather_lightning::ApplyFlash(payload)) return;
     if (coop::world_sound_sync::OnCue(payload)) return;  // a sound cue, not an emitter
@@ -415,6 +418,7 @@ void QueueConnectBroadcastForSlot(int peerSlot) {
     coop::tower_poof_sync::OnJoin(peerSlot);
     coop::white_door_sync::OnJoin(peerSlot);
     coop::gear_event_sync::OnJoin(peerSlot);
+    coop::hole_story_sync::OnJoin(peerSlot);
     coop::black_fog_sync::OnJoin(peerSlot);
     SyncWorld();
     struct Ctx { coop::net::Session* s; int slot; void* world; };
@@ -457,6 +461,7 @@ void OnDisconnect() {
     coop::tower_poof_sync::Reset();
     coop::white_door_sync::Reset();
     coop::gear_event_sync::Reset();
+    coop::hole_story_sync::Reset();
     coop::black_fog_sync::Reset();
     g_session.store(nullptr, std::memory_order_release);
     g_born.clear();

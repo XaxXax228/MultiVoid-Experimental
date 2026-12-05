@@ -2,6 +2,12 @@
 // mod's capture on that build (docs/bytecode-fingerprint.md); do not edit. Included by the census.
 inline constexpr const char* kRefBuild = "0.9.0n";
 inline constexpr RefFn kRefFns[] = {
+    {L"event_bottomholecontroller_c", L"bndevt__event_bottomholecontroller_box_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", L"event_bottomholecontroller_c.bndevt__event_bottomholecontroller_box_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", 0x068571522f5f0453ull, 0x4a44a591943e8063ull},
+    {L"igetis_c", L"executeubergraph_igetis", L"igetis_c.executeubergraph_igetis", 0xd3c93c9d2749b427ull, 0x3d671592f7ed34ecull},
+    {L"igetis_c", L"checkvisible", L"igetis_c.checkvisible", 0x6a2d5d90ab51fa2dull, 0x6e27d33856aa4720ull},
+    {L"igetis_c", L"trydestroytimer", L"igetis_c.trydestroytimer", 0x6a2d5d90ab51fa2dull, 0xccb9e4be1b374b99ull},
+    {L"kavotia_c", L"executeubergraph_kavotia", L"kavotia_c.executeubergraph_kavotia", 0xd3c93c9d2749b427ull, 0xb9e06c92170c4bb8ull},
+    {L"kavotiapatrolcontroller_c", L"executeubergraph_kavotiapatrolcontroller", L"kavotiapatrolcontroller_c.executeubergraph_kavotiapatrolcontroller", 0xd3c93c9d2749b427ull, 0x157ddc221f839399ull},
     {L"thedoor_c", L"open", L"thedoor_c.open", 0x6a2d5d90ab51fa2dull, 0xc3d52fa4f396d0e8ull},
     {L"thedoor_c", L"close", L"thedoor_c.close", 0x6a2d5d90ab51fa2dull, 0x73476ab600de74c9ull},
     {L"thedoor_c", L"tp", L"thedoor_c.tp", 0xa597ab5d06c5d2c9ull, 0x6fa56ed53bb0c976ull},
@@ -554,6 +560,7 @@ inline constexpr RefFn kRefFns[] = {
     {L"prop_reelbox_c", L"upd", L"prop_reelbox_c.upd", 0x6a2d5d90ab51fa2dull, 0x1f784839e2f42fb3ull},
     {L"prop_saltrocket_c", L"attemptignite", L"prop_saltrocket_c.attemptignite", 0x6a2d5d90ab51fa2dull, 0x9d646d730d7335d6ull},
     {L"prop_saltrocket_c", L"fire", L"prop_saltrocket_c.fire", 0x6a2d5d90ab51fa2dull, 0x8638e640edad1849ull},
+    {L"prop_skypiece_c", L"actionoptionindex", L"prop_skypiece_c.actionoptionindex", 0x5a7351a33bbf62a6ull, 0x1af76ac3e2e56c0full},
     {L"prop_sleeppills_c", L"actionoptionindex", L"prop_sleeppills_c.actionoptionindex", 0x5a7351a33bbf62a6ull, 0x249805d79a338e24ull},
     {L"prop_snack_beer_c", L"actionoptionindex", L"prop_snack_beer_c.actionoptionindex", 0x5a7351a33bbf62a6ull, 0x39c245d6a8bbb6bdull},
     {L"prop_snack_c", L"actionoptionindex", L"prop_snack_c.actionoptionindex", 0x5a7351a33bbf62a6ull, 0xdf08a31feec2afc6ull},
@@ -686,6 +693,7 @@ inline constexpr RefFn kRefFns[] = {
     {L"woodchipper_c", L"actionoptionindex", L"woodchipper_c.actionoptionindex", 0x5a7351a33bbf62a6ull, 0x3c97b9362ed80bebull},
     {L"woodchipper_c", L"bndevt__eat_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", L"woodchipper_c.bndevt__eat_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", 0x068571522f5f0453ull, 0xa3bf3877588011a1ull},
     {L"woodchipper_c", L"checkactive", L"woodchipper_c.checkactive", 0x6a2d5d90ab51fa2dull, 0xc4f922e9868588a3ull},
+    {L"woodchipper_c", L"chippingsnd", L"woodchipper_c.chippingsnd", 0xce3f17b60ff0e916ull, 0x0220faec126a7e8aull},
     {L"woodchipper_c", L"gascanfuel", L"woodchipper_c.gascanfuel", 0xcf57aad04d5e8bb9ull, 0x2bf050f64cfe9e0cull},
     {L"woodchipper_c", L"receivetick", L"woodchipper_c.receivetick", 0x6082ffdfa2cda429ull, 0x896e4edea6c66566ull},
     {L"trigger_box_n_c", L"bndevt__box_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", L"trigger_box_n_c.bndevt__box_k2node_componentboundevent_0_componentbeginoverlapsignature__delegatesignature", 0x068571522f5f0453ull, 0x195164057268e502ull},

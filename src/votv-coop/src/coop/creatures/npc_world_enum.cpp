@@ -158,7 +158,8 @@ struct ExSpawnSource {
     const wchar_t* cls;
     const wchar_t* const* outputs;   // null-terminated; null: any allowlisted output
 };
-constexpr const wchar_t* kEventerOutputs[] = {L"ventCrawler_C", L"superEgger_C", L"saltpile_C", nullptr};
+constexpr const wchar_t* kEventerOutputs[] = {L"ventCrawler_C", L"superEgger_C", L"saltpile_C",
+                                             L"morningUfo_C", L"rozitBorg_C", nullptr};
 constexpr const wchar_t* kHolidayTreeOutputs[] = {P::name::NpcClass_Tomtenisse, P::name::NpcClass_Krampus, nullptr};
 // The gamemode mints many classes besides these, and most of its other spawners are not refused on a client yet,
 // so its source is narrowed to the two outputs of the night roll (mainGamemode_C::CustomEvent_5, an Octa or a
@@ -167,12 +168,16 @@ constexpr const wchar_t* kGamemodeOutputs[] = {L"geomOcta_C", L"eg_C", L"ufo_bal
                                                L"ufo_pillfo_C", L"ufo_joel_C", L"theBody_C",
                                                P::name::NpcClass_Funguy, L"figura_C", nullptr};
 constexpr const wchar_t* kWarOutputs[] = {P::name::NpcClass_Fossilhound, nullptr};
+constexpr const wchar_t* kHoleOutputs[] = {L"kavotiaPatrolController_C", nullptr};
+constexpr const wchar_t* kPatrolOutputs[] = {L"kavotia_C", L"igetis_C", nullptr};
 constexpr const wchar_t* kLockerOutputs[] = {L"lockerguy_C", nullptr};
 constexpr const wchar_t* kFunguyOutputs[] = {L"dirthole_C", nullptr};
 constexpr const wchar_t* kRakeOutputs[] = {ue_wrap::broom::kFurrowClass, nullptr};
 constexpr const wchar_t* kLivingErieOutputs[] = {
     P::name::NpcClass_LivingErie, P::name::NpcClass_LivingErieGood, P::name::NpcClass_LivingErieEvil, nullptr};
 constexpr ExSpawnSource kExSpawnSources[] = {
+    {L"event_bottomHoleController_C", kHoleOutputs},
+    {L"kavotiaPatrolController_C", kPatrolOutputs},
     {P::name::NpcClass_Funguy, kFunguyOutputs},
     {L"prop_rake_C", kRakeOutputs},
     {L"locker_C", kLockerOutputs},

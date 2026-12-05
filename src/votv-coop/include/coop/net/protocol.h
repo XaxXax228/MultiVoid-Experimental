@@ -1469,6 +1469,8 @@ enum class ReliableKind : uint16_t {
     DrawingImage = 292,        // guest edit or host revision of a keyed render target
     DrawingPaper = 293,        // guest conversion request or host acknowledgement
     Microwave = 294,           // guest preset/start or host appliance state keyed by the parent prop
+    CloakingPanelIntent = 295, // guest Use for a keyed cloaking plate
+    CloakingPanelImage = 296,  // host's bounded native panel capture
     DeskPanelsIntent = 278,    // rear plate tool endpoint and detach request
     DeskPanelsState = 279,     // host rear plate snapshot and targeted pickup
     StoryForceObjects = 277,    // host's ordered forced-signal queue
@@ -1640,6 +1642,12 @@ struct WireKey {
     char    data[31];  // UTF-8 (Aprop_C Keys are ASCII)
 };
 static_assert(sizeof(WireKey) == 32, "WireKey must be 32 bytes");
+
+struct CloakingPanelIntentPayload {
+    WireKey key;
+    uint32_t seq;
+};
+static_assert(sizeof(CloakingPanelIntentPayload) == 36);
 
 // op 0 claim, 1 canonical, 2 seed end (the other fields zero). `cord` is the corded prop's key. sockForm 0 =
 // unplugged (`sock` and `child` empty), 1 = a socket by its own key (`sock`), 2 = a child socket by its owner prop's
@@ -4071,7 +4079,8 @@ struct WoodchipperPayload {
     float   fuel;      // 4 -- its fuel (0..100); a pour's gain; unread by op 3
     uint8_t active;    // 1 -- on; the state a press wanted
     uint8_t op;        // 1 -- kWoodchipperOp*
-    uint8_t _pad[2];   // 2 -- zero
+    uint8_t grinding;  // 1 -- host state only, zero for older senders
+    uint8_t reserved;  // 1 -- zero
 };
 static_assert(sizeof(WoodchipperPayload) == 40, "WoodchipperPayload must be 40 bytes");
 

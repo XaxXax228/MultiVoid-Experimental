@@ -9,6 +9,7 @@
 
 #include "coop/dev/swinger_drill.h"     // NotePropPose, NotePropUnresolved
 #include "coop/interactables/swinger_join_pose.h"   // Forget: a release supersedes a parked connect pose
+#include "coop/interactables/woodchipper_gate.h"   // the intake can have seen the mirror before physics returned
 #include "coop/props/active_drive.h"   // the fixed-delay snapshot interp, shared with the trash carry stream
 #include "coop/props/prop_hold_claim.h"  // OnSlotLeft: the leaver's wait line is forgotten with its hold gate
 #include "coop/props/prop_sound.h"
@@ -413,7 +414,10 @@ void OnRelease(int senderSlot, const coop::net::PropReleasePayload& payload, voi
         // This release already applied to the live actor. Give an old workbench claim back
         // even if the guest grabbed and dropped between two received held poses.
         coop::prop_drive_host::ReleaseWorkbenchResult(thrownActor);
-        if (payload.throwSeq == 0 && lastHolder) coop::prop_drive_host::Coast(thrownActor, "guest drop");
+        if (lastHolder) {
+            if (coop::woodchipper_gate::OnRemoteRelease(thrownActor, meshToActOn)) return;
+            if (payload.throwSeq == 0) coop::prop_drive_host::Coast(thrownActor, "guest drop");
+        }
     }
     // The election, after the drive is cleared (a prop under a slot's drive opens no row) and only where the release
     // simulated the copy here: the thrower is the prop's syncer from now, and the host's copy follows its rows. Only the

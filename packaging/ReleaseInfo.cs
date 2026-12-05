@@ -14,7 +14,7 @@ internal static class ReleaseInfo
     internal const string Pak = "VotV/Content/Paks/VotV-WindowsNoEditor.pak";
     internal const string Mod = "Shim/mod/multivoid_experimental";
     internal const string ModDll = Mod + "/dlls/main.dll";
-    internal const string ModHash = "67B8757EB07DFFA8BBA88EF7EE56FC0F32F5FF3A43C626B9CEA30945722D3CB9";
+    internal const string ModHash = "E0693E53CF9B8E9F4A1A378DA1655ABA7CBB9AF42255A63987AF02FBFE1A0D42";
     internal const string GameHash = "AD478218EC5513CC4C1682937DB3214CBF2694D1DCD0583EB423447C049DD3AE";
     internal const string PakHash = "EB95DEC3F2E5BB80941A4E080C8B8E72BACD5CF8FF4D5848E64F7E4D2F6D7B1E";
     internal const string LoaderUrl = "https://thunderstore.io/package/download/Thunderstore/unreal_shimloader/1.1.7/";

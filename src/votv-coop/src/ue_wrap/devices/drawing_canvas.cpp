@@ -162,8 +162,7 @@ bool AnyDrawing() {
     return active;
 }
 
-bool Capture(void* prop, std::vector<uint8_t>& png) {
-    void* target = Object(Surface(prop), g_target);
+bool ReadRenderTargetPng(void* target, std::vector<uint8_t>& png) {
     const Size size = TargetSize(target);
     if (!size.Valid()) return false;
     static void* cdo = nullptr;
@@ -191,12 +190,28 @@ bool Capture(void* prop, std::vector<uint8_t>& png) {
     return PngMatches(png, size);
 }
 
+bool CopyRenderTarget(void* owner, void* destination, void* source) {
+    const Size size = TargetSize(destination);
+    return owner && destination && source && destination != source && size.Valid() &&
+           Blit(owner, destination, source, size);
+}
+
+bool WriteRenderTargetPng(void* owner, void* target, const std::vector<uint8_t>& png,
+                          int32_t sourceWidth, int32_t sourceHeight) {
+    const Size size = TargetSize(target);
+    if (!owner || !size.Valid() || !PngMatches(png, {sourceWidth, sourceHeight})) return false;
+    void* texture = Import(owner, png);
+    return texture && Blit(owner, target, texture, size);
+}
+
+bool Capture(void* prop, std::vector<uint8_t>& png) {
+    return ReadRenderTargetPng(Object(Surface(prop), g_target), png);
+}
+
 bool Apply(void* prop, const std::vector<uint8_t>& png) {
     void* target = Object(Surface(prop), g_target);
     const Size size = TargetSize(target);
-    if (!PngMatches(png, size)) return false;
-    void* tex = Import(prop, png);
-    return tex && Blit(prop, target, tex, size);
+    return WriteRenderTargetPng(prop, target, png, size.x, size.y);
 }
 
 bool PreparePaper(void* prop) {

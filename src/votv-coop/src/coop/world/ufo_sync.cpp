@@ -10,6 +10,9 @@
 // its tick flies its spline once.
 
 #include "coop/world/ufo_sync.h"
+#include "story_ship_scene.h"
+#include "hole_patrol_sync.h"
+#include "ue_wrap/core/kismet_timer.h"
 
 #include "coop/config/config.h"
 #include "coop/config/config_registry.h"
@@ -64,7 +67,7 @@ bool IsClient() { return g_session && g_session->role() == N::Role::Client; }
 
 using N::NowMs;
 
-enum class Kind : uint8_t { None, Ball, Boo, Pill, Joel };
+enum class Kind : uint8_t { None, Ball, Boo, Pill, Joel, Morning, Borg, Igetis };
 
 Kind KindOf(void* actor) {
     if (!actor) return Kind::None;
@@ -73,6 +76,9 @@ Kind KindOf(void* actor) {
     if (_wcsicmp(n.c_str(), L"ufo_boofo_C") == 0 || _wcsicmp(n.c_str(), L"ufo_boofo_spawn1_C") == 0) return Kind::Boo;
     if (_wcsicmp(n.c_str(), L"ufo_pillfo_C") == 0) return Kind::Pill;
     if (_wcsicmp(n.c_str(), L"ufo_joel_C") == 0) return Kind::Joel;
+    if (_wcsicmp(n.c_str(), L"morningUfo_C") == 0) return Kind::Morning;
+    if (_wcsicmp(n.c_str(), L"rozitBorg_C") == 0) return Kind::Borg;
+    if (_wcsicmp(n.c_str(), L"igetis_C") == 0) return Kind::Igetis;
     return Kind::None;
 }
 
@@ -195,6 +201,8 @@ struct Flight {
     uint64_t sampledAt=0;
     float progress=0.f, speed=0.f;
     bool direction=false;
+    uint8_t patrolEntered=0;
+    story_ship_scene::MorningSight sight;
 };
 std::vector<Flight> flights;
 uint64_t nextPhase=0,nextLongPhase=0;
@@ -280,18 +288,22 @@ void DriveJoels() {
 
 void Track(void* actor,uint32_t eid) {
     Kind k=KindOf(actor);
-    if (k!=Kind::Boo && k!=Kind::Pill && k!=Kind::Joel) return;
+    if (k==Kind::None || k==Kind::Ball) return;
     for (auto& f:flights) if (f.ref.Is(actor)) {f.eid=eid;return;}
     flights.push_back({{},eid});
     flights.back().ref.Set(actor);
 }
 void SendPhase(void* actor,uint32_t eid,int slot) {
     Kind k=KindOf(actor);
-    if (k!=Kind::Boo && k!=Kind::Pill && k!=Kind::Joel) return;
+    if (k==Kind::None || k==Kind::Ball) return;
     N::UfoEventPayload p{};
     p.eid=eid; p.op=kFlightPhase;
     p.total=p.count=k==Kind::Pill ? 2 : 1;
-    if (k==Kind::Boo) {
+    if (k==Kind::Morning || k==Kind::Borg) {
+        if (!story_ship_scene::Read(actor,k==Kind::Morning,p.v[0])) return;
+    } else if (k==Kind::Igetis) {
+        if (!hole_patrol_sync::ReadMontage(actor,p.v[0])) return;
+    } else if (k==Kind::Boo) {
         int off=R::FindPropertyOffset(R::ClassOf(actor),L"alpha");
         if (off<0) return;
         p.v[0][0]=*reinterpret_cast<float*>(static_cast<char*>(actor)+off);
@@ -302,7 +314,7 @@ void SendPhase(void* actor,uint32_t eid,int slot) {
         p.v[i][0]=state.position; p.v[i][1]=state.playing ? 1.f : 0.f;
     }
     int off=-1; uint8_t mask=0;
-    if (k!=Kind::Pill && R::FindBoolProperty(R::ClassOf(actor),L"dir",off,mask))
+    if ((k==Kind::Boo || k==Kind::Joel) && R::FindBoolProperty(R::ClassOf(actor),L"dir",off,mask))
         p.v[0][2]=(static_cast<uint8_t*>(actor)[off]&mask) ? 1.f : 0.f;
     if (k==Kind::Joel) {
         for (int i=0;i<4;++i) {
@@ -323,6 +335,14 @@ void SendPhase(void* actor,uint32_t eid,int slot) {
 }
 void ApplyPhase(const N::UfoEventPayload& p,void* actor,uint64_t receivedMs) {
     Kind k=KindOf(actor);
+    if (k==Kind::Igetis) {
+        if (p.count==1) hole_patrol_sync::ApplyMontage(actor,p.v[0]);
+        return;
+    }
+    if (k==Kind::Morning || k==Kind::Borg) {
+        if (p.count==1) story_ship_scene::Apply(actor,k==Kind::Morning,p.v[0]);
+        return;
+    }
     if ((k!=Kind::Boo && k!=Kind::Pill && k!=Kind::Joel) || p.count!=(k==Kind::Joel ? 6 : k==Kind::Pill ? 2 : 1)) return;
     int off=-1; uint8_t mask=0;
     if (k!=Kind::Pill && R::FindBoolProperty(R::ClassOf(actor),L"dir",off,mask)) {
@@ -382,7 +402,16 @@ void TickPhases() {
         for (auto it=flights.begin();it!=flights.end();) {
             void* actor=it->ref.Get();
             if (!actor || EL::Registry::Get().EidForActor(actor)!=it->eid) {it=flights.erase(it);continue;}
-            if ((longPhase || KindOf(actor)==Kind::Joel) && g_session->AnyWorldReadyPeer()) SendPhase(actor,it->eid,-1);
+            if (g_session->AnyWorldReadyPeer()) {
+                const Kind kind = KindOf(actor);
+                if (kind==Kind::Morning) {
+                    story_ship_scene::VisitMorningBox(actor,*g_session);
+                    story_ship_scene::CheckMorningSight(actor,*g_session,it->sight);
+                }
+                if (kind==Kind::Igetis) hole_patrol_sync::VisitSpheres(actor,*g_session,it->patrolEntered);
+                if (longPhase || kind==Kind::Joel || kind==Kind::Morning || kind==Kind::Borg || kind==Kind::Igetis)
+                    SendPhase(actor,it->eid,-1);
+            }
             ++it;
         }
     }
@@ -395,6 +424,7 @@ void TickPhases() {
         it=pendingPhases.erase(it);
     }
     DriveJoels();
+    story_ship_scene::Tick();
 }
 
 // A UFO the host never enrolled, or whose element the last client's leave drained (world_actor_sync releases the host's
@@ -403,6 +433,7 @@ void TickPhases() {
 // the joiner alone.
 void VisitUfo(void* ctx, void* obj, int32_t) {
     if (!obj || !R::IsLive(obj) || R::NameStartsWith(R::NameOf(obj), L"Default__")) return;
+    if (ue_wrap::world_identity::WorldOf(obj)!=ue_wrap::world_identity::CurrentWorld()) return;
     const EL::ElementId eid = EL::Registry::Get().EidForActor(obj);
     if (eid == EL::kInvalidId) {
         const unsigned enrolled = coop::world_actor_sync::HostEnrollExSpawn(obj);
@@ -418,7 +449,8 @@ void VisitUfo(void* ctx, void* obj, int32_t) {
 // A joiner's snapshot: every UFO still flying. Nothing announces what a joiner missed, so this is a scan, once per
 // joiner at its ready edge.
 void ScanUfos(int slot) {
-    for (const wchar_t* cls : {L"ufo_ballfo_C", L"ufo_boofo_C", L"ufo_boofo_spawn1_C", L"ufo_pillfo_C", L"ufo_joel_C"})
+    for (const wchar_t* cls : {L"ufo_ballfo_C", L"ufo_boofo_C", L"ufo_boofo_spawn1_C", L"ufo_pillfo_C",
+                               L"ufo_joel_C", L"morningUfo_C", L"rozitBorg_C", L"igetis_C", L"kavotiaPatrolController_C"})
         if (void* c = OI::ClassByName(cls)) OI::ForEachInstance(c, &VisitUfo, &slot);
 }
 
@@ -678,6 +710,11 @@ void OnEvent(const coop::net::UfoEventPayload& p,uint64_t receivedMs) {
 
 void OnMirrorMaterialized(void* actor) {
     const Kind k = KindOf(actor);
+    if (k == Kind::Morning) story_ship_scene::ParkMorningMirror(actor);
+    if (k == Kind::Igetis) {
+        ue_wrap::kismet_timer::Clear(actor,L"checkVisible");
+        ue_wrap::kismet_timer::Clear(actor,L"timerDestroy");
+    }
     // The pill and Joel fly timelines with nothing rolled; the boo's own begin play switches its tick on after 5 s.
     if (k == Kind::Joel) {
         for (const auto* field : joelPoints)
@@ -689,13 +726,15 @@ void OnMirrorMaterialized(void* actor) {
 void OnMirrorEnding(void* actor) {
     const Kind k = KindOf(actor);
     // A ball ends its event in ReceiveDestroyed; the others only on their own way out, which the host's destroy skips.
-    if (k == Kind::Boo || k == Kind::Pill || k == Kind::Joel) {
+    if (k == Kind::Boo || k == Kind::Pill || k == Kind::Joel || k == Kind::Borg) {
         if (coop::creature_event_relay::RetractEntryOf(actor))
             UE_LOGI("ufo_sync: CLIENT the host ended a %ls copy -- its event is ended with it", R::ClassNameOf(actor).c_str());
     }
 }
 
 void OnDisconnect() {
+    story_ship_scene::Reset();
+    hole_patrol_sync::EndSession();
     flights.clear();
     loggedJoelHost=loggedJoelClient=0;
     midasRateTime=0; midasRatePhase=0.f; midasRate=0.f;

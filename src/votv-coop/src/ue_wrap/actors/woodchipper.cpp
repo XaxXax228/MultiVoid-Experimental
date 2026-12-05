@@ -5,6 +5,7 @@
 #include "ue_wrap/actors/prop.h"
 #include "ue_wrap/actors/prop_use.h"
 #include "ue_wrap/core/cached_obj_ref.h"
+#include "ue_wrap/core/call.h"
 #include "ue_wrap/core/component_calls.h"
 #include "ue_wrap/core/log.h"
 #include "ue_wrap/core/object_index.h"
@@ -12,6 +13,7 @@
 #include "ue_wrap/core/reflection_props.h"
 #include "ue_wrap/core/types.h"
 #include "ue_wrap/engine/engine.h"
+#include "ue_wrap/engine/engine_physics.h"
 
 #include <cmath>
 #include <cstring>
@@ -28,6 +30,8 @@ struct Layout {
     int32_t fuelOff = -1;
     int32_t activeOff = -1;
     uint8_t activeMask = 0;
+    int32_t grindingOff = -1;
+    uint8_t grindingMask = 0;
     int32_t buttonOff = -1;
     bool ok = false;
     bool warned = false;
@@ -55,6 +59,7 @@ bool EnsureLayout() {
         g_layout.activeOff = off;
         g_layout.activeMask = mask;
     }
+    R::FindBoolProperty(cls, L"chipping", g_layout.grindingOff, g_layout.grindingMask);
     g_layout.ok = g_layout.fuelOff >= 0 && g_layout.activeOff >= 0 && g_layout.buttonOff >= 0;
     if (!g_layout.ok && !g_layout.warned) {
         g_layout.warned = true;
@@ -62,6 +67,14 @@ bool EnsureLayout() {
                 g_layout.fuelOff, g_layout.activeOff, g_layout.buttonOff);
     }
     return g_layout.ok;
+}
+
+void* ComponentProperty(void* chipper, R::InstanceOffset& property) {
+    const int32_t offset = property.Of(chipper);
+    if (offset < 0) return nullptr;
+    void* component = nullptr;
+    std::memcpy(&component, static_cast<const uint8_t*>(chipper) + offset, sizeof(component));
+    return component && R::IsLive(component) ? component : nullptr;
 }
 
 }  // namespace
@@ -116,8 +129,45 @@ bool WriteActive(void* chipper, bool active) {
     return true;
 }
 
+bool WriteGrinding(void* chipper, bool grinding) {
+    if (!IsChipper(chipper) || !R::IsLive(chipper) || !EnsureLayout() || g_layout.grindingOff < 0 ||
+        !g_layout.grindingMask)
+        return false;
+    uint8_t& bits = static_cast<uint8_t*>(chipper)[g_layout.grindingOff];
+    if (((bits & g_layout.grindingMask) != 0) == grinding) return false;
+    bits = grinding ? static_cast<uint8_t>(bits | g_layout.grindingMask)
+                    : static_cast<uint8_t>(bits & ~g_layout.grindingMask);
+    return true;
+}
+
+bool PlayGrindingFeedback(void* chipper, bool grinding) {
+    if (!IsChipper(chipper) || !R::IsLive(chipper)) return false;
+    static R::InstanceOffset sParticles{L"ParticleSystem"};
+    void* const particles = ComponentProperty(chipper, sParticles);
+    const bool particlesSet = particles && component_calls::SetActive(particles, grinding, grinding);
+    ParamFrame sound(R::FindDispatchFunctionCached(R::ClassOf(chipper), L"chippingSnd"));
+    const bool soundSet = sound.valid() && sound.Set<bool>(L"active", grinding) && Call(chipper, sound);
+    return particlesSet && soundSet;
+}
+
 bool CallCheckActive(void* chipper) {
     return IsChipper(chipper) && R::IsLive(chipper) && component_calls::CallParamlessNamed(chipper, L"checkActive");
+}
+
+bool RetryIntake(void* chipper, void* actor, void* component) {
+    if (!IsChipper(chipper) || !R::IsLive(chipper) || !R::IsLive(actor) || !R::IsLive(component) ||
+        !engine::IsComponentSimulatingPhysics(component))
+        return false;
+    static R::InstanceOffset sEat{L"eat"};
+    void* const intake = ComponentProperty(chipper, sEat);
+    if (!intake) return false;
+    ParamFrame overlap(R::FindDispatchFunctionCached(R::ClassOf(intake), L"IsOverlappingActor"));
+    if (!overlap.valid() || !overlap.Set<void*>(L"Other", actor) || !Call(intake, overlap) ||
+        !overlap.Get<bool>(L"ReturnValue"))
+        return false;
+    ParamFrame event(R::FindDispatchFunctionCached(R::ClassOf(chipper), kIntakeEvent));
+    return event.valid() && event.Set<void*>(L"OverlappedComponent", intake) &&
+           event.Set<void*>(L"OtherActor", actor) && event.Set<void*>(L"OtherComp", component) && Call(chipper, event);
 }
 
 void* ButtonComponent(void* chipper) {

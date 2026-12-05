@@ -194,6 +194,7 @@
 #include "coop/props/photo_print_sync.h"
 #include "coop/props/erie_plush_sync.h"
 #include "coop/interactables/drawing_sync.h"
+#include "coop/interactables/cloaking_panel_sync.h"
 #include "coop/interactables/drawing_paper.h"
 #include "coop/props/prop_save_data.h"
 #include "coop/props/prop_snapshot.h"
@@ -324,6 +325,7 @@ void Install(coop::net::Session& session) {
     coop::upgrade_sync::Install(&session);  // a client's upgrade purchase is charged and written by the host
     coop::device_occupancy::Install(&session);  // enterable-device occupancy (busy claim + E deny gate)
     coop::drawing_sync::Install(&session);
+    coop::cloaking_panel_sync::Install(&session);
     coop::drawing_paper::Install(&session);
     coop::erie_plush_sync::Install(&session);
     coop::notebook_sync::Install(&session);  // a notebook editor's page text rides the prop record lane: the editor's commit and the close
@@ -429,6 +431,7 @@ void DisconnectSlot(coop::net::Session& session, int slot) {
     coop::prop_save_data::OnPeerGone(static_cast<uint8_t>(slot));
     coop::photo_print_sync::OnPeerGone(static_cast<uint8_t>(slot));
     coop::drawing_sync::ResetSlot(slot);
+    coop::cloaking_panel_sync::ResetSlot(slot);
     coop::drawing_paper::ResetSlot(slot);
     coop::erie_plush_sync::ResetSlot(slot);
     coop::fishing_line::OnPeerGone(static_cast<uint8_t>(slot));
@@ -606,6 +609,7 @@ DisconnectStats DisconnectAll(bool hostWorldContinues) {
     coop::prop_save_data::OnDisconnect();
     coop::photo_print_sync::OnDisconnect();
     coop::drawing_sync::Reset();
+    coop::cloaking_panel_sync::Reset(hostWorldContinues);
     coop::drawing_paper::Reset();
     coop::erie_plush_sync::Reset();
     coop::laptop_sync::OnDisconnect();
@@ -758,6 +762,7 @@ void TickGameplay(coop::net::Session& session, bool isConnected, bool isHost,
     coop::fishing_line::Tick(session);
     coop::photo_print_sync::Tick(session);
     coop::drawing_sync::Tick();
+    coop::cloaking_panel_sync::Tick();
     coop::drawing_paper::Tick();
     coop::erie_plush_sync::Tick();
     { PP::Scope _s{PP::Bucket::Interactable}; ue_wrap::ScopedWalkTimer _w{"sync:window"}; coop::window_sync::Tick(); }  // base-window clean: deferred-apply retry (wipes go at the verb)

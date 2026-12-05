@@ -92,6 +92,7 @@ set(VOTVCOOP_SOURCES
     src/coop/comms/chat_rate.cpp
     src/coop/interactables/turbine_sync.cpp
     src/coop/interactables/woodchipper_sync.cpp
+    src/coop/interactables/cloaking_panel_sync.cpp
     src/coop/interactables/woodchipper_gate.cpp
     src/coop/interactables/atv_gate.cpp
     src/coop/interactables/atv_host_judge.cpp
@@ -260,6 +261,8 @@ set(VOTVCOOP_SOURCES
     src/coop/world/arir_visit_sync.cpp
     src/coop/world/white_door_sync.cpp
     src/coop/world/gear_event_sync.cpp
+    src/coop/world/hole_story_sync.cpp
+    src/coop/world/hole_patrol_sync.cpp
     src/coop/world/locker_scare.cpp
     src/coop/world/locker_effects.cpp
     src/coop/world/ambient_witness.cpp
@@ -267,6 +270,7 @@ set(VOTVCOOP_SOURCES
     src/coop/world/forest_body.cpp
     src/coop/world/black_fog_sync.cpp
     src/coop/world/ufo_sync.cpp
+    src/coop/world/story_ship_scene.cpp
     src/coop/interactables/graffiti_sync.cpp
     src/coop/world/world_actor_mirror.cpp
     src/coop/props/prop_echo_suppress.cpp

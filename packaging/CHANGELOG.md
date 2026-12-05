@@ -12,6 +12,11 @@
 - Guests now see the fossil hounds in the random battle alongside the gray boars the host spawned.
 - A guest who joined an active special-signal countdown could run a second countdown. The host now owns expiry and cancellation. The guest receives the host's cancellation email.
 - The gear encounter now shows the same meshes in the same positions and plays the same loop. A guest waking locally can no longer clear the shared scene ahead of the host.
+- Guests can feed held items directly into the woodchipper. The grinding sound and particles follow the host.
+- The cloaking panel from Falling Sky shows the same captured surface, light fade, and sound when either player uses it. Guests joining later receive the last capture.
+- Day 37's Peeking UFO now appears and flies away for both players. Either player can activate it by entering the signal room.
+- Day 38's Rozital ship flyover and its sound follow the host's flight phase, including for guests who join during the event.
+- Day 39's Hole opening now shares the open entrance, lower chamber, patrol, and Igetis sequence. Guests can activate the opening from the signal room.
 
 ## Improved
 
@@ -19,6 +24,7 @@
 
 ## Known issues
 
+- The initial Falling Sky flash and nearby physics impulse follow the host's local scene.
 - Combat and targeting in the random battle, the optional visitor in super fog, and some photo, damage and reputation effects in the story encounters still need multiplayer verification.
 - Several other story, signal, and player-triggered encounters have incomplete coverage. The detailed event audit contains spoilers. [Event audit](https://github.com/XaxXax228/MultiVoid-Experimental/blob/v0.9.60318/EVENT_SYNC_AUDIT.md)
-- Everyone in a lobby needs build **60318** and **Voices of the Void 0.9.0n**. The Linux installer uses Wine or Proton. Linux gameplay was outside this release's Windows multiplayer tests.
+- Install the updated **0.9.60318** package on the host and all guests. It runs on **Voices of the Void 0.9.0n**. The Linux installer uses Wine or Proton. Linux gameplay was outside this release's Windows multiplayer tests.

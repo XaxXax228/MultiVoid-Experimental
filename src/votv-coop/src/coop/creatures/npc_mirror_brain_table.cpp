@@ -108,6 +108,7 @@ constexpr int32_t kFigura[] = {682, 3368};
 // reputation. Those run on the original, including delivery to a remote victim.
 constexpr int32_t kArirFollower[] = {27046};
 constexpr EntryTable kTables[] = {
+    {L"kavotia_C", nullptr, 0}, // movement and combat are host-owned; its AnimBP still runs
     {P::name::NpcClass_ArirFollower,kArirFollower,std::size(kArirFollower)},
     {P::name::NpcClass_Funguy, kFunguy, std::size(kFunguy)},
     {L"figura_C", kFigura, std::size(kFigura)},

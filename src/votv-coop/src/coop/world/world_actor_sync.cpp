@@ -487,6 +487,8 @@ void OnDisconnect() {
         // K2_DestroyActor call is exactly the recycled-slot shape, where a foreign live occupant
         // passes IsLive and the call runs on the wrong object. The WorldActor stores its index.
         if (actor && g_k2DestroyFn && R::IsLiveByIndex(actor, el->GetInternalIdx())) {
+            // Its stock event-end is in flight tick, which a parked mirror never runs to completion.
+            if (el->GetTypeName() == "rozitBorg_C") coop::ufo_sync::OnMirrorEnding(actor);
             R::CallFunction(actor, g_k2DestroyFn, nullptr);  // K2_DestroyActor (game thread)
             ++nK2;
         }

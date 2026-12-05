@@ -21,6 +21,8 @@ inline constexpr uint8_t kButtonAction = 4;
 
 // The tank's ceiling: gascanFuel asks the can for at most the room under it, and the tick clamps to it.
 inline constexpr float kMaxFuel = 100.f;
+inline constexpr const wchar_t* kIntakeEvent =
+    L"BndEvt__eat_K2Node_ComponentBoundEvent_0_ComponentBeginOverlapSignature__DelegateSignature";
 
 // True iff `obj` is a woodchipper_C or a subclass, once the class is loaded. Game thread.
 bool IsChipper(void* obj);
@@ -42,8 +44,17 @@ bool Read(void* chipper, float& fuel, bool& active);
 bool WriteFuel(void* chipper, float fuel);
 bool WriteActive(void* chipper, bool active);
 
+// Set the mirrored chipping flag. True when it changed, so the caller can update effects on the edge.
+bool WriteGrinding(void* chipper, bool grinding);
+
+// Drive the mirrored particle system and grinding loop.
+bool PlayGrindingFeedback(void* chipper, bool grinding);
+
 // The chipper's own checkActive. False when it did not resolve or run. Game thread.
 bool CallCheckActive(void* chipper);
+
+// Replay the stock intake only while the released actor is still in the machine's intake volume.
+bool RetryIntake(void* chipper, void* actor, void* component);
 
 // The button's box (`button_del`), or null. Game thread.
 void* ButtonComponent(void* chipper);

@@ -45,12 +45,14 @@ namespace N  = coop::net;
 using Clock = std::chrono::steady_clock;
 using Payload = N::WoodchipperPayload;
 
-// The two bodies whose end announces the machine's state to the host: checkActive (every pour, every press with fuel in
-// the tank, the burn's switch-off) and actionOptionIndex (a press at fuel 0 sets `active` and skips checkActive).
+// The machine's state edges: checkActive for fuel and power, actionOptionIndex for a dry press, and
+// chippingSnd for grinding feedback, which can start and stop within one fuel poll.
 UE_FACT_FN(kRowCheckActive, "woodchipper_sync", L"woodchipper_C", L"checkActive", Declared);
 UE_FACT_FN(kRowPress, "woodchipper_sync", L"woodchipper_C", L"actionOptionIndex", Declared);
+UE_FACT_FN(kRowGrinding, "woodchipper_sync", L"woodchipper_C", L"chippingSnd", Declared);
 constexpr int kTagCheckActive = 0x57435341;   // 'WCSA'
 constexpr int kTagPress = 0x57435350;         // 'WCSP'
+constexpr int kTagGrinding = 0x57435347;      // 'WCSG'
 
 // A player's use reaches as far as the look-at trace, whose length is mainPlayer.armLength: 200 by default [RD: the
 // class default; the cremator lever's judge states the same, coop/interactables/cremator_intent.cpp:42]. Twice the
@@ -85,11 +87,12 @@ bool WireKeyable(const std::wstring& key) { return !key.empty() && key.size() <=
 bool ValidFuel(float f) { return std::isfinite(f) && f >= 0.f && f <= W::kMaxFuel; }
 bool ValidAmount(float f) { return std::isfinite(f) && f > 0.f && f <= W::kMaxFuel; }
 
-Payload MakeState(const std::wstring& key, float fuel, bool active, uint8_t op) {
+Payload MakeState(const std::wstring& key, float fuel, bool active, bool grinding, uint8_t op) {
     Payload p{};
     N::WireKeyFromString(key, p.key);
     p.fuel = std::fmin(std::fmax(fuel, 0.f), W::kMaxFuel);
     p.active = active ? 1 : 0;
+    p.grinding = active && grinding ? 1 : 0;
     p.op = op;
     return p;
 }
@@ -103,6 +106,7 @@ struct Tracked {
     std::wstring key;
     float sentFuel = -1.f;
     bool sentActive = false;
+    bool grinding = false;
     bool dirty = false;               // a body announced a change since the last send
     uint32_t answerMask = 0;          // the slots owed the host's state at the next flush (a refused intent's answer)
     Clock::time_point nextCheck{};    // the burn's poll, once a second a chipper
@@ -142,9 +146,21 @@ void OnPressPost(const sg::Call& call) {
     if (off >= 0 && call.locals[off] == W::kButtonAction) NoteChange(call.object);
 }
 
+void OnGrindingPost(const sg::Call& call) {
+    if (!Running(N::Role::Host) || !call.locals) return;
+    static R::ParamOffset sActive{L"active"};
+    const int32_t off = sActive.Of(call.function);
+    if (off < 0) return;
+    const bool grinding = call.locals[off] != 0;
+    Tracked* const tracked = Track(call.object);
+    if (!tracked || tracked->grinding == grinding) return;
+    tracked->grinding = grinding;
+    tracked->dirty = true;
+}
+
 // The table's sends. `slot` -1 is every client. Said on the first send of a chipper and at each on/off edge.
 void SendState(N::Session& s, int slot, const Tracked& t, float fuel, bool active, bool announce) {
-    const Payload p = MakeState(t.key, fuel, active, N::kWoodchipperOpState);
+    const Payload p = MakeState(t.key, fuel, active, t.grinding, N::kWoodchipperOpState);
     if (slot < 0) s.SendReliable(N::ReliableKind::WoodchipperState, &p, sizeof(p));
     else s.SendReliableToSlot(slot, N::ReliableKind::WoodchipperState, &p, sizeof(p));
     ++g_view.statesSent;
@@ -399,6 +415,7 @@ struct Held {
     float fuel = 0.f;
     bool hasFuel = false;
     bool active = false;
+    bool grinding = false;
 };
 std::unordered_map<std::wstring, Held> g_held;
 constexpr uint64_t kRetryNow = ~0ull;   // no index version is this: the next tick retries every held key
@@ -423,13 +440,18 @@ bool TryApply(const std::wstring& key, const Held& h) {
     // gate refuses on a client (coop/interactables/woodchipper_gate), and the watch on it announces only on the host.
     if (h.hasFuel) W::WriteFuel(c, h.fuel);
     W::WriteActive(c, h.active);
+    const bool grindingChanged = W::WriteGrinding(c, h.grinding);
     if (was != h.active && !W::CallCheckActive(c))
         UE_LOGW("woodchipper: the copy of '%ls' did not run checkActive -- its machine does not show %s", key.c_str(),
                 h.active ? "on" : "off");
+    if (was == h.active && grindingChanged && !W::PlayGrindingFeedback(c, h.grinding))
+        UE_LOGW("woodchipper: the copy of '%ls' could not update its grinding effects", key.c_str());
     ++g_view.applied;
     if (was != h.active)
         UE_LOGI("woodchipper: the host's '%ls' is %s here (%.1f fuel)", key.c_str(), h.active ? "on" : "off",
                 h.hasFuel ? h.fuel : fuel);
+    if (grindingChanged)
+        UE_LOGI("woodchipper: the host's '%ls' %s grinding here", key.c_str(), h.grinding ? "started" : "stopped");
     return true;
 }
 
@@ -446,14 +468,15 @@ void RetryHeld() {
 // ---- the watches ----
 
 enum class Reg : uint8_t { Pending, Registered, Refused };
-Reg g_regCheck = Reg::Pending, g_regPress = Reg::Pending;
-bool g_settled = false;   // both watches settled, live or dead, and said once
+Reg g_regCheck = Reg::Pending, g_regPress = Reg::Pending, g_regGrinding = Reg::Pending;
+bool g_settled = false;
 
 void RegisterOnce() {
     struct Def { const ue_wrap::facts::Function& row; int tag; sg::PostFn post; Reg& reg; };
     const Def defs[] = {
         {kRowCheckActive, kTagCheckActive, &OnCheckActivePost, g_regCheck},
         {kRowPress, kTagPress, &OnPressPost, g_regPress},
+        {kRowGrinding, kTagGrinding, &OnGrindingPost, g_regGrinding},
     };
     for (const Def& d : defs) {
         if (d.reg != Reg::Pending) continue;
@@ -461,19 +484,20 @@ void RegisterOnce() {
             d.reg = Reg::Registered;
         } else {
             d.reg = Reg::Refused;
-            UE_LOGE("woodchipper: the script-body gate refused the watch on %ls::%ls -- the host's chipper is not "
-                    "announced for the rest of this process", d.row.Class(), d.row.Name());
+            UE_LOGE("woodchipper: the script-body gate refused the watch on %ls::%ls", d.row.Class(), d.row.Name());
         }
     }
 }
 
-// Until both watches settle, each tick resolves the pending names and asks the two rows; a watch that settled dead (its
-// class declares no such function) is said once, and ends the asking as a live one does.
+// Until the watches settle, each tick resolves the pending names. A watch that settled dead is reported once.
 void SettleWatches() {
     if (g_settled || g_regCheck != Reg::Registered || g_regPress != Reg::Registered) return;
     sg::ResolvePendingNames();
     if (!sg::NameWatchSettled(kRowCheckActive, kTagCheckActive) || !sg::NameWatchSettled(kRowPress, kTagPress)) return;
+    if (g_regGrinding == Reg::Registered && !sg::NameWatchSettled(kRowGrinding, kTagGrinding)) return;
     g_settled = true;
+    if (g_regGrinding == Reg::Registered && !sg::NameWatchLive(kRowGrinding, kTagGrinding))
+        UE_LOGW("woodchipper: the grinding watch settled dead");
     const bool checkLive = sg::NameWatchLive(kRowCheckActive, kTagCheckActive);
     const bool pressLive = sg::NameWatchLive(kRowPress, kTagPress);
     if (checkLive && pressLive) {
@@ -490,7 +514,7 @@ struct ReplayCtx {
 };
 
 // Divergence from MTA, whose entity-add packet carries a vehicle's whole state in one write (CPacketHandler.cpp:3472-3474):
-// a chipper's fuel belongs to the prop record lane (the spawn's record), so this lane sends `active` alone after it.
+// a chipper's fuel belongs to the prop record lane, so this lane sends power and grinding state after it.
 void EachForReplay(void* ctx, void* chipper) {
     ReplayCtx& c = *static_cast<ReplayCtx*>(ctx);
     float fuel = 0.f;
@@ -498,8 +522,7 @@ void EachForReplay(void* ctx, void* chipper) {
     if (!W::Read(chipper, fuel, active) || !active) return;
     Tracked* t = Track(chipper);
     if (!t) return;
-    // `active` alone: a chipper's fuel at the join is the prop record lane's, which this send follows.
-    const Payload p = MakeState(t->key, 0.f, true, N::kWoodchipperOpActiveOnly);
+    const Payload p = MakeState(t->key, 0.f, true, t->grinding, N::kWoodchipperOpActiveOnly);
     c.s->SendReliableToSlot(c.slot, N::ReliableKind::WoodchipperState, &p, sizeof(p));
     ++g_view.replayed;
     UE_LOGI("woodchipper: '%ls' is on -- sent to the joiner in slot %d", t->key.c_str(), c.slot);
@@ -526,7 +549,8 @@ void Tick() {
 }
 
 void OnState(const Payload& p) {
-    if ((p.op != N::kWoodchipperOpState && p.op != N::kWoodchipperOpActiveOnly) || p.active > 1) return;
+    if ((p.op != N::kWoodchipperOpState && p.op != N::kWoodchipperOpActiveOnly) || p.active > 1 || p.grinding > 1)
+        return;
     if (p.op == N::kWoodchipperOpState && !ValidFuel(p.fuel)) return;
     const std::wstring key = N::StringFromWireKey(p.key);
     if (key.empty()) return;
@@ -537,6 +561,7 @@ void OnState(const Payload& p) {
         h.hasFuel = true;
     }
     h.active = p.active != 0;
+    h.grinding = h.active && p.grinding != 0;
     if (TryApply(key, h)) {
         g_held.erase(key);
     } else {

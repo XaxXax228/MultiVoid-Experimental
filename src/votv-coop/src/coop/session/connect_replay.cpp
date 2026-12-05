@@ -4,6 +4,7 @@
 #include "coop/session/subsystems.h"
 #include "coop/interactables/battery_charger_sync.h"
 #include "coop/interactables/drawing_sync.h"
+#include "coop/interactables/cloaking_panel_sync.h"
 #include "coop/props/erie_plush_sync.h"
 
 #include "coop/world/balance_sync.h"
@@ -145,6 +146,7 @@ void ConnectReplayForSlot(int slot) {
     coop::woodchipper_sync::QueueConnectBroadcastForSlot(slot);  // every woodchipper again
     coop::atv_host_sync::QueueConnectBroadcastForSlot(slot);  // every ATV's host state again
     coop::drawing_sync::Reseed(slot);
+    coop::cloaking_panel_sync::Reseed(slot);
     coop::erie_plush_sync::Reseed(slot);
     coop::device_occupancy::QueueConnectBroadcastForSlot(slot);  // live device claims (busy table)
     coop::download_arm_sync::QueueConnectResetForSlot(slot);  // a reset since the capture, ahead of the desk's seed: the game's order is reset, catch, arm

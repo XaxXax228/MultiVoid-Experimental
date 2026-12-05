@@ -87,7 +87,11 @@ thread_local PendingNpcSpawn t_pendingNpc{coop::element::kInvalidId, nullptr};
 // ue_wrap::reflection::IsDescendantOfAny so the SuperStruct offset stays in the wrapper; one
 // chain walk checking every base per hop.
 bool IsClassOrDerivedFromAnyAllowlisted(void* cls) {
-    return R::IsDescendantOfAny(cls, g_npcAllowlist, P::name::kNpcAllowlistSize);
+    if (R::IsDescendantOfAny(cls, g_npcAllowlist, P::name::kNpcAllowlistSize)) return true;
+    // The Hole patrol's class can load with the encounter, after NPC installation.
+    constexpr size_t patrol = P::name::kNpcAllowlistSize - 1;
+    static_assert(P::name::kNpcAllowlist[patrol] == P::name::NpcClass_Kavotia);
+    return cls && !g_npcAllowlist[patrol] && R::NameEquals(R::NameOf(cls), P::name::NpcClass_Kavotia);
 }
 
 }  // namespace; the callbacks below are named, registered by npc_sync_install.cpp

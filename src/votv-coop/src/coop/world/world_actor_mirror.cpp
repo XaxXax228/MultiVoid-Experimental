@@ -8,6 +8,7 @@
 #include "world_actor_detail.h"  // co-located private header (src tree, not include/)
 #include "salt_pile.h"
 #include "locker_scare.h"
+#include "hole_patrol_sync.h"
 #include "ue_wrap/core/script_gate.h"
 #include "ue_wrap/facts/function_row.h"
 #include "coop/world/treehouse_sync.h"
@@ -298,6 +299,11 @@ void OnWorldActorSpawn(const coop::net::WorldActorSpawnPayload& payload) {
             std::memcpy(&pts, payload.birth, sizeof(pts));
             coop::coingun_sync::SeedCoinMirror(spawned, pts);
         }
+    }
+    if ((classW == L"kavotiaPatrolController_C" || classW == L"igetis_C") &&
+        !coop::hole_patrol_sync::PrepareMirror(spawned, classW == L"igetis_C")) {
+        if (sp.k2DestroyFn && R::IsLive(spawned)) R::CallFunction(spawned, sp.k2DestroyFn, nullptr);
+        return;
     }
     coop::locker_scare::JoinScope locker(classW == L"lockerguy_C" ? spawned : nullptr,payload);
     {

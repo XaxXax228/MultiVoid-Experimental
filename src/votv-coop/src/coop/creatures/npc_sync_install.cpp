@@ -169,13 +169,15 @@ void Install(coop::net::Session* session) {
     // Already-resolved entries skip the lookup, and the unresolved walks are bounded by the
     // throttle gate at the top.
     size_t resolved = 0;
+    bool missingRequiredBase = false;
     for (size_t i = 0; i < P::name::kNpcAllowlistSize; ++i) {
         if (!g_npcAllowlist[i]) {
             g_npcAllowlist[i] = R::FindClass(P::name::kNpcAllowlist[i]);
         }
         if (g_npcAllowlist[i]) ++resolved;
+        else if (P::name::kNpcAllowlist[i] != P::name::NpcClass_Kavotia) missingRequiredBase = true;
     }
-    if (resolved < P::name::kNpcAllowlistSize) {
+    if (missingRequiredBase) {
         // Not installed yet: every class must be cached before going live, or some NPCs would be
         // suppressed and others not, depending on resolve timing. Throttle the next attempt.
         s_installRetryCountdown = 60;

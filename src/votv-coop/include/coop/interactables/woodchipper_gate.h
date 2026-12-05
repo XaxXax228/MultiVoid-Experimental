@@ -32,6 +32,10 @@ void Install(coop::net::Session* session);
 // chipper lane's tick (coop/interactables/woodchipper_sync).
 void SettleWatches();
 
+// Retry a parked guest prop's native contact after its accepted release restores physics. Returns true if consumed.
+// The host has already checked the hold and applied the final pose. Game thread.
+bool OnRemoteRelease(void* actor, void* releasedMesh);
+
 // Session end: say what the gate did this session and start the counts again from zero (the watches stay registered).
 void OnDisconnect();
 

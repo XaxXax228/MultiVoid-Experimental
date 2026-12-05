@@ -106,6 +106,7 @@ inline constexpr const wchar_t* NpcClass_Tomtenisse   = L"tomtenisse_C";
 inline constexpr const wchar_t* NpcClass_LivingErie = L"eriePlushLive_C";
 inline constexpr const wchar_t* NpcClass_LivingErieGood = L"eriePlushLive_good_C";
 inline constexpr const wchar_t* NpcClass_LivingErieEvil = L"eriePlushLive_evil_C";
+inline constexpr const wchar_t* NpcClass_Kavotia = L"kavotia_C";
 
 // The allowlist array: resolved once at install through R::FindClass and cached. The classes load
 // on the first gameplay-level transition, not at the menu, so the install retries until every
@@ -143,6 +144,7 @@ inline constexpr const wchar_t* kNpcAllowlist[] = {
     NpcClass_WalkingTree,
     NpcClass_Tomtenisse,
     NpcClass_LivingErie,        // both mood variants derive from the same roaming character
+    NpcClass_Kavotia,           // the Hole can load its patrol characters after session startup
 };
 inline constexpr size_t kNpcAllowlistSize = sizeof(kNpcAllowlist) / sizeof(kNpcAllowlist[0]);
 
@@ -173,6 +175,7 @@ inline constexpr const wchar_t* kWorldActorAllowlist[] = {
     L"superEgger_C",               // super egger
     L"saltpile_C",                 // the persistent salt event pile; its heart is an independent prop
     L"igetis_C",                   // igetis
+    L"kavotiaPatrolController_C",  // the Hole's host-owned patrol sequence
     L"firetank_C",                 // firetank (APawn -- transform-only mirror is layout-agnostic)
     L"piramidSubpawn_C",           // pyramid sub-pawn (APawn; the SANDBOX piramidTest_C child, not the event)
     L"piramid2_C",                 // walking pyramid event actor (a plain AActor; brain suppression and the

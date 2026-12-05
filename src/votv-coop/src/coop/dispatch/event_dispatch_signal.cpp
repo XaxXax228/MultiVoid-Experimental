@@ -9,6 +9,7 @@
 
 #include "coop/props/erie_plush_sync.h"
 #include "coop/interactables/drawing_sync.h"
+#include "coop/interactables/cloaking_panel_sync.h"
 #include "coop/interactables/drawing_paper.h"
 #include "coop/interactables/comp_sync.h"
 #include "coop/interactables/console_state_sync.h"
@@ -58,6 +59,12 @@ bool HandleSignalEvent(net::Session& session, const net::Session::ReliableMessag
         break;
     case net::ReliableKind::EriePlushState:
         coop::erie_plush_sync::OnStateMessage(msg.payload, msg.payloadLen, msg.senderPeerSlot);
+        break;
+    case net::ReliableKind::CloakingPanelIntent:
+        coop::cloaking_panel_sync::OnIntent(msg.payload, msg.payloadLen, msg.senderPeerSlot);
+        break;
+    case net::ReliableKind::CloakingPanelImage:
+        coop::cloaking_panel_sync::OnImage(msg.payload, msg.payloadLen, msg.senderPeerSlot);
         break;
     case net::ReliableKind::DrawingImage:
         coop::drawing_sync::OnMessage(msg.payload, msg.payloadLen, msg.senderPeerSlot);

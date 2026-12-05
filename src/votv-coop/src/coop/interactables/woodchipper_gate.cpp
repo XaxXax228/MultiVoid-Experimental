@@ -8,10 +8,12 @@
 #include "coop/net/session.h"
 #include "coop/net/wire_key_util.h"
 #include "coop/player/players_registry.h"
+#include "coop/props/remote_prop.h"
 #include "coop/world/spawn_authority.h"
 
 #include "ue_wrap/actors/woodchipper.h"
 #include "ue_wrap/actors/prop.h"
+#include "ue_wrap/core/cached_obj_ref.h"
 #include "ue_wrap/core/log.h"
 #include "ue_wrap/core/reflection.h"
 #include "ue_wrap/core/reflection_props.h"
@@ -103,6 +105,31 @@ struct EatPair {
 std::vector<EatPair> g_eatPairs;
 constexpr size_t kMaxEatPairs = 64;
 
+// A guest hold parks its host mirror. The stock intake rejects a non-simulating mesh, and releasing it
+// while still in the box can leave the overlap open without firing another begin event.
+struct ParkedIntake {
+    ue_wrap::CachedObjRef chipper, actor, mesh;
+};
+std::vector<ParkedIntake> g_parkedIntakes;
+constexpr size_t kMaxParkedIntakes = 64;
+
+void RememberParkedIntake(void* chipper, void* actor, void* mesh) {
+    auto* const session = g_session.load(std::memory_order_acquire);
+    if (!session || !session->running() || session->role() != coop::net::Role::Host ||
+        !coop::remote_prop::IsActorUnderAnyDrive(actor) || !R::IsLive(actor) || !R::IsLive(mesh))
+        return;
+    std::erase_if(g_parkedIntakes, [](const ParkedIntake& e) {
+        return !e.chipper.Alive() || !e.actor.Alive() || !e.mesh.Alive();
+    });
+    for (const ParkedIntake& e : g_parkedIntakes)
+        if (e.chipper.Is(chipper) && e.actor.Is(actor) && e.mesh.Is(mesh)) return;
+    if (g_parkedIntakes.size() >= kMaxParkedIntakes) return;
+    ParkedIntake& saved = g_parkedIntakes.emplace_back();
+    saved.chipper.Set(chipper);
+    saved.actor.Set(actor);
+    saved.mesh.Set(mesh);
+}
+
 void NoteHostEat(const sg::Call& call) {
     ++g_counts.eatHost;
     if (!call.locals) return;
@@ -112,6 +139,8 @@ void NoteHostEat(const sg::Call& call) {
     if (otherOff < 0) return;
     void* const other = *reinterpret_cast<void* const*>(call.locals + otherOff);
     void* const comp = compOff < 0 ? nullptr : *reinterpret_cast<void* const*>(call.locals + compOff);
+    const bool simulates = comp && R::IsLive(comp) && ue_wrap::engine::IsComponentSimulatingPhysics(comp);
+    if (!simulates) RememberParkedIntake(call.object, other, comp);
     for (const EatPair& e : g_eatPairs)
         if (e.chipper == call.object && e.other == other) return;
     if (g_eatPairs.size() >= kMaxEatPairs) return;
@@ -128,7 +157,7 @@ void NoteHostEat(const sg::Call& call) {
     UE_LOGI("woodchipper_gate: HOST intake #%llu chipper %p (active %d, fuel %.1f) was entered by %p class '%ls' key '%ls' "
             "via component %p class '%ls' (simulating %d)", static_cast<unsigned long long>(g_counts.eatHost),
             call.object, active ? 1 : 0, static_cast<double>(fuel), other, R::ClassNameOf(other).c_str(), key.c_str(),
-            comp, R::ClassNameOf(comp).c_str(), ue_wrap::engine::IsComponentSimulatingPhysics(comp) ? 1 : 0);
+            comp, R::ClassNameOf(comp).c_str(), simulates ? 1 : 0);
 }
 
 sg::Verdict OnRefusePre(const sg::Call& call) {
@@ -273,6 +302,26 @@ void SettleWatches() {
                     kRows[i]->Class(), kRows[i]->Name(), kRowTag[i]);
 }
 
+bool OnRemoteRelease(void* actor, void* releasedMesh) {
+    if (g_parkedIntakes.empty()) return false;
+    std::vector<ue_wrap::CachedObjRef> chippers;
+    std::erase_if(g_parkedIntakes, [&](const ParkedIntake& e) {
+        if (e.actor.Raw() != actor) return false;
+        if (e.actor.Is(actor) && e.mesh.Is(releasedMesh)) chippers.push_back(e.chipper);
+        return true;
+    });
+    // Retire the records first. The game's intake can destroy the prop or re-enter the overlap hook.
+    for (const auto& saved : chippers) {
+        void* const chipper = saved.Get();
+        if (!chipper || !W::RetryIntake(chipper, actor, releasedMesh)) continue;
+        const bool consumed = !R::IsLive(actor);
+        UE_LOGI("woodchipper_gate: retried parked intake on '%ls' after guest release (consumed=%d)",
+                W::KeyOf(chipper).c_str(), consumed ? 1 : 0);
+        if (consumed) return true;
+    }
+    return false;
+}
+
 void OnDisconnect() {
     const Counts& c = g_counts;
     if (c.tickRefused || c.eatRefused || c.poursAsked || c.pressesAsked || c.notSent)
@@ -284,6 +333,7 @@ void OnDisconnect() {
     g_pourChipper = nullptr;
     g_emptyPours.clear();
     g_eatPairs.clear();
+    g_parkedIntakes.clear();
 }
 
 Counts GetCounts() { return g_counts; }

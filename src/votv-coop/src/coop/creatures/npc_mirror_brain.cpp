@@ -43,6 +43,7 @@ UE_FACT_FN(kRowSkerfuro, "npc_mirror_brain", L"npc_zombie_skerfuro_C", L"Execute
 UE_FACT_FN(kRowHound, "npc_mirror_brain", L"fossilhound_C", L"ExecuteUbergraph_fossilhound", Declared);
 UE_FACT_FN(kRowGeomOcta, "npc_mirror_brain", L"geomOcta_C", L"ExecuteUbergraph_geomOcta", Declared);
 UE_FACT_FN(kRowFunguy, "npc_mirror_brain", L"npc_funguy_C", L"ExecuteUbergraph_npc_funguy", Declared);
+UE_FACT_FN(kRowKavotia, "npc_mirror_brain", L"kavotia_C", L"ExecuteUbergraph_kavotia", Declared);
 UE_FACT_FN(kRowArirFollower, "npc_mirror_brain", L"npc_arirFollower_C", L"ExecuteUbergraph_npc_arirFollower", Declared);
 UE_FACT_FN(kRowFigura, "npc_mirror_brain", L"figura_C", L"ExecuteUbergraph_figura", Declared);
 UE_FACT_FN(kRowTomtenisse, "npc_mirror_brain", L"tomtenisse_C", L"ExecuteUbergraph_tomtenisse", Declared);
@@ -155,6 +156,7 @@ Watch g_watches[] = {
     {&kRowHound, kTagHound, R::ParamOffset{L"EntryPoint"}},
     {&kRowGeomOcta, kTagGeomOcta, R::ParamOffset{L"EntryPoint"}},
     {&kRowFunguy, 0x4D504631, R::ParamOffset{L"EntryPoint"}},
+    {&kRowKavotia, 0x4D504B41, R::ParamOffset{L"EntryPoint"}},
     {&kRowArirFollower, 0x4D504633, R::ParamOffset{L"EntryPoint"}},
     {&kRowFigura, 0x4D504632, R::ParamOffset{L"EntryPoint"}},
     {&kRowTomtenisse, kTagTomtenisse, R::ParamOffset{L"EntryPoint"}},
