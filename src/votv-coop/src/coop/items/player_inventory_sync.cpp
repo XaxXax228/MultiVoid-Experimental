@@ -1,6 +1,7 @@
 // coop/items/player_inventory_sync.cpp -- see coop/items/player_inventory_sync.h.
 
 #include "coop/items/player_inventory_sync.h"
+#include "coop/interactables/atv_passenger.h"
 #include "coop/interactables/build_wall_repair.h"
 
 #include "coop/net/blob_chunks.h"
@@ -123,7 +124,7 @@ void SampleStandingPose() {
     bool ragdoll = false, dead = false;
     void* seat = nullptr;
     if (!ue_wrap::engine::ReadMainPlayerRagdollState(pawn, ragdoll, dead) || ragdoll || dead) return;
-    if (!ue_wrap::engine::ReadMainPlayerSittingOn(pawn, seat) || seat) return;
+    if (!ue_wrap::engine::ReadMainPlayerSittingOn(pawn, seat) || seat || coop::atv_passenger::IsLocalRiding()) return;
     if (ue_wrap::puppet::ReadCharacterIsFalling(pawn)) return;
     ue_wrap::FVector at{};
     ue_wrap::FRotator rot{};   // unread: the last standing pose stays

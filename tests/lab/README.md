@@ -39,3 +39,13 @@ Install [HowlingHoofprints.lua](HowlingHoofprints.lua) and its [PowerShell drive
 ```
 
 For the optional second guest, set `VOTVCOOP_LAB_HOOFPRINTS_OBSERVER_LOG` in the runner to that profile's `UE4SS.log` path. Once slot 1 is ready, launch the second guest with the same Lua module, `VOTVCOOP_LAB_HOOFPRINTS_ROLE=Observer` and `VOTVCOOP_LAB_HOOFPRINTS_COMMAND` set to the command path printed by the runner. The driver waits for slot 2. Compare the published b60317 DLL using the same two-profile case. [Control and candidate receipt](b60318-rc5-hoofprints.md)
+
+## Reproduce the ATV passenger test
+
+Register [AtvPassenger.lua](AtvPassenger.lua) and [Test-AtvPassenger.ps1](Test-AtvPassenger.ps1) as the `AtvPassenger` case with the `ATV_PASSENGER` fixture prefix. The private Lab's build installer and launcher must accept b60319. Run the case with a clean candidate DLL and disposable profiles.
+
+```powershell
+./Test-EventWithBuild.ps1 -Dll $dll -Case AtvPassenger -LagMs 70 -LossPct 1
+```
+
+The test calls the game's ordinary use event, reads who holds the driver pawn, and measures the rear rider and its mirrored avatar on both copies of the moving vehicle. It checks passenger exit and automatic release when the driver gets off. Set `VOTVCOOP_VERIFY_ATV_POSE=1` to require the Omega seat montage on both default avatars and check that it clears when they get off. Results are saved in `atv-passenger.json` beside the pair's logs.

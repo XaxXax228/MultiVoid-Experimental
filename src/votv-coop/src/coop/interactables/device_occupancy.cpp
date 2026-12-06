@@ -5,6 +5,7 @@
 #include "coop/comms/peer_action_feed.h"  // the busy-notice chat line (AnnounceDirect)
 #include "coop/config/config.h"
 #include "coop/config/config_registry.h"
+#include "coop/interactables/atv_passenger.h"
 #include "coop/interactables/atv_sync.h"  // IsOccupiedByOther -> ATV seating deny gate
 #include "coop/interactables/desk_input_sync.h"  // PingActiveSlot, the desk FSM-hold
 #include "coop/net/session.h"
@@ -309,9 +310,13 @@ void OnUseInputPre(void* self, void*, void*) {
     // Only the local player processes input (puppets are unpossessed), so `self` is the local
     // pawn by construction.
     void* aimed = ue_wrap::engine::ReadMainPlayerLookAtActor(self);
+    if (coop::atv_passenger::Use(*s, self, aimed)) {
+        DS::ClearAimForDispatch(self);
+        return;
+    }
     if (!aimed) return;
 
-    // The ATV occupancy gate: if another peer is already seated on this ATV, deny seating.
+    // Normal driver interaction stays blocked while another peer drives.
     if (ue_wrap::atv::EnsureResolved() && ue_wrap::atv::IsAtv(aimed)) {
         uint8_t holder = 0xFF;
         if (coop::atv_sync::IsOccupiedByOther(aimed, &holder)) {

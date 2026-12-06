@@ -13,6 +13,7 @@
 // the answer. Keyed by the game Key.
 
 #include "coop/interactables/atv_sync.h"
+#include "coop/interactables/atv_passenger.h"
 #include "atv_spawn_park.h"
 #include "coop/config/config.h"
 #include "coop/config/config_registry.h"
@@ -225,6 +226,7 @@ void OnSlotReplaced(int slot, const coop::roster_ledger::Row& /*outgoing*/,
     for (auto& kv : g_atvs) {
         AtvEntry& e = kv.second;
         if (e.occupantSlot == s8 || e.syncerSlot == s8) { AU::ClearTable(e); ++freed; }
+        else if (e.passengerSlot == s8) AU::ReleasePassenger(e);
         // The change gate re-arms: the other peers still hold the departed claim, and healing them
         // depends on the host sending something.
         e.haveLastSync = false;
@@ -258,7 +260,7 @@ void SendStamps(coop::net::Session& s, uint64_t nowMs) {
             continue;
         }
         e.stampRetryMs = 0;
-        StampHostTrap(e, p);
+        StampHostState(e, p);
         SendToReadyClients(s, p, -1);
         coop::atv_condition_sync::NoteSent(e, p);
         e.stampDue = false;
@@ -341,7 +343,7 @@ void OnReliable(const coop::net::AtvStatePayload& payload, uint8_t senderPeerSlo
         out.occupantSlot = e.occupantSlot;
         out.stateBits =
             static_cast<uint8_t>((payload.stateBits & coop::net::kAtvControlBits) | coop::net::kAtvFromSyncer);
-        StampHostTrap(e, out);
+        StampHostState(e, out);
         out.adopt = 0;
         SendToReadyClients(*s, out, senderPeerSlot);
         return;
@@ -350,6 +352,9 @@ void OnReliable(const coop::net::AtvStatePayload& payload, uint8_t senderPeerSlo
     // A client takes the host's table FIRST, before any return: the stamp is what the host decided.
     const uint8_t localSlot = coop::players::Registry::Get().LocalPeerId();
     e.occupantSlot = payload.occupantSlot;
+    e.passengerSlot = payload.passengerSlot < coop::players::kMaxPeers &&
+        payload.passengerSlot != payload.occupantSlot && payload.occupantSlot != 0xFF
+        ? payload.passengerSlot : uint8_t{0xFF};
     if (e.syncerSlot != payload.syncerSlot) ForgetHorn(e);   // the horn's last level was the previous syncer's
     e.syncerSlot   = payload.syncerSlot;
     // The trap rides every block the host sends, so it is taken before the authority return like the rest of the stamp.
@@ -467,7 +472,7 @@ SetSent SendSetToSlot(coop::net::Session* s, int peerSlot, bool withPoses) {
             // the air at a join arrives moving and lands.
             coop::net::AtvStatePayload p{};
             if (!ReadPayload(e, h.key, e.occupantSlot, e.syncerSlot, /*adopt*/true, p)) continue;
-            StampHostTrap(e, p);
+            StampHostState(e, p);
             s->SendReliableToSlot(peerSlot, coop::net::ReliableKind::AtvState, &p, sizeof(p));
             ++r.poses;
         }
@@ -557,12 +562,12 @@ void Tick() {
     } scope;
 
     g_blockRefusals.Flush(std::chrono::steady_clock::now());
-    if (!A::EnsureResolved()) return;
-    RegisterWithScanHub();  // safety net for any order where Tick precedes Install
-    if (!IndexCurrent()) return;  // index belongs to a dead world -- wait for the hub's next pass
     auto* s = g_session.load(std::memory_order_acquire);
-
-    if (!s || !s->connected()) return;
+    const bool resolved = A::EnsureResolved();
+    if (resolved) RegisterWithScanHub();  // safety net if Tick precedes Install
+    if (!s || !s->connected()) return coop::atv_passenger::OnDisconnect();
+    if (!resolved) return coop::atv_passenger::Tick(*s, nullptr);
+    if (!IndexCurrent()) return coop::atv_passenger::Tick(*s, nullptr);
     // Parked spawns go back to OnAtvSpawn only inside a gameplay world, which re-judges the rest of its readiness.
     if (s->role() != coop::net::Role::Host &&
         ue_wrap::world_identity::CurrentWorldKind() == ue_wrap::world_identity::WorldKind::Gameplay)
@@ -576,7 +581,7 @@ void Tick() {
 
     // Fail closed: without the hit interceptors a non-owner would author damage on a simulating
     // rig, so nothing is mirrored and the ERROR at Install says why.
-    if (!coop::atv_hit_guard::Armed()) return;
+    if (!coop::atv_hit_guard::Armed()) return coop::atv_passenger::Tick(*s, nullptr);
 
     const bool isHost = s->role() == coop::net::Role::Host;
     const bool gateOpen = !isHost && coop::net_pump::HasAnnouncedWorldReady();
@@ -585,8 +590,10 @@ void Tick() {
         ReadHostTraps();
         JudgeHostBody(localPlayer);
         if (nowMs - g_lastPassMs >= kPassMs) { g_lastPassMs = nowMs; AU::RunPass(nowMs); }
-        SendStamps(*s, nowMs);
+        AU::ReconcilePassengers();
     }
+    coop::atv_passenger::Tick(*s, localPlayer);
+    if (isHost) SendStamps(*s, nowMs);
     void* owned[coop::atv_hit_guard::kMaxOwned];
     int   ownedN = 0;
 
@@ -634,7 +641,7 @@ void Tick() {
                 const uint8_t occ = isHost ? e.occupantSlot : uint8_t{0xFF};   // the host stamps; a client's is overwritten
                 if (ReadPayload(e, kv.first, occ, localSlot, /*adopt*/false, p, /*grabbed*/e.localCarrying)) {
                     bool sent = true;
-                    if (isHost) { StampHostTrap(e, p); SendToReadyClients(*s, p, -1); }
+                    if (isHost) { StampHostState(e, p); SendToReadyClients(*s, p, -1); }
                     else sent = s->SendReliable(coop::net::ReliableKind::AtvState, &p, sizeof(p));
                     if (sent) NoteControlsSent(e, p.stateBits);
                     coop::atv_condition_sync::NoteSent(e, p);  // keep the idle gate's baseline fresh across a drive-to-idle handoff
@@ -651,7 +658,7 @@ void Tick() {
             // host eject (a mask flip, no motion) would otherwise wait out the keepalive.
             coop::net::AtvStatePayload p{};
             const bool readable  = ReadPayload(e, kv.first, e.occupantSlot, /*syncerSlot*/0, /*adopt*/false, p);
-            if (readable) StampHostTrap(e, p);
+            if (readable) StampHostState(e, p);
             const bool changed   = IdleWorthSending(e);
             const bool condMoved = readable && coop::atv_condition_sync::CondChangedSinceLastSend(e, p);
             const bool ctlMoved  = readable && (p.stateBits & coop::net::kAtvControlBits) != e.sentControlBits;
@@ -672,6 +679,7 @@ void Tick() {
 }
 
 void OnDisconnect() {
+    coop::atv_passenger::OnDisconnect();
     spawn_park::Clear();
     ResetArrivalState();
     for (int slot = 0; slot < static_cast<int>(coop::players::kMaxPeers); ++slot) ClearOwed(slot);

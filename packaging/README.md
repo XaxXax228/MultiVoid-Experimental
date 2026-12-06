@@ -1,11 +1,12 @@
-# MultiVoid Experimental Sync b60318
+# MultiVoid Experimental Sync b60319
 
-Unofficial co-op fork for **Voices of the Void 0.9.0n**. Pelmentor created the original MultiVoid. Everyone in a lobby needs **b60318**. Check the build shown by **MULTIPLAYER** and in the server browser.
+Unofficial co-op fork for **Voices of the Void 0.9.0n**. Pelmentor created the original MultiVoid. Everyone in a lobby needs **b60319**. Check the build shown by **MULTIPLAYER** and in the server browser.
 
 ## What the mod does
 
 Play in a group of up to four. One player hosts a save and friends can join from the lobby browser or by IP. You can operate the satellite dishes together and use text or positional voice chat.
 
+- **Two-player ATV (WIP).** With a driver aboard, press Use (E by default) to take the rear seat. Both seats use the Omega Kerfur pose on compatible models.
 - **Shared world.** Time, weather, supported events, daily tasks, and the economy follow the host. Players can trade, carry, and use items together.
 - **Base equipment.** The mod shares workbench crafting, construction, miners, equipment upgrades, camera names, printed photographs, and completed drawing strokes.
 - **Event changes.** See CHANGELOG.md for the guest-trigger, signal and random-event fixes in this build.
@@ -15,14 +16,15 @@ Play in a group of up to four. One player hosts a save and friends can join from
 
 Играйте в кооперативе до четырёх человек. Один игрок загружает сейв, остальные подключаются через список лобби или напрямую по IP. Можно вместе работать с антеннами, пользоваться текстовым и позиционным голосовым чатом.
 
+- **Поездка вдвоём (WIP).** Когда водитель уже за рулём, нажмите «Использовать» (E по умолчанию), чтобы занять заднее место. На совместимых моделях обе посадки используют позу Омега Керфура.
 - **Общий мир.** Время, погода, поддерживаемые события, ежедневные задания и экономика следуют за миром хоста. Игроки могут обмениваться предметами, переносить их и использовать вместе.
 - **Оборудование базы.** Синхронизируются крафт, строительство, майнинг-фермы, улучшения оборудования, имена камер, фотографии и завершённые штрихи рисунков.
 - **События.** Изменения в активации сюжетных событий гостем, сигналах и случайных событиях перечислены в CHANGELOG.md.
 - **Отчёты об ошибках.** Откройте **F1 → Сообщить об ошибке → Отчёт**, чтобы заполнить форму. Черновик можно открыть на GitHub, текст можно скопировать, а диагностику сохранить в локальный ZIP.
 
-Keep one MultiVoid package enabled per mod-manager profile. Build **b60318** requires an update on the host and all guests. [GitHub downloads](https://github.com/XaxXax228/MultiVoid-Experimental/releases/tag/v0.9.60318).
+Keep one MultiVoid package enabled per mod-manager profile. Build **b60319** requires an update on the host and all guests. [GitHub downloads](https://github.com/XaxXax228/MultiVoid-Experimental/releases/tag/v0.9.60319).
 
-Оставьте в профиле менеджера один активный пакет MultiVoid. До входа в лобби обновите мод у хоста и всех гостей. [Загрузки GitHub](https://github.com/XaxXax228/MultiVoid-Experimental/releases/tag/v0.9.60318).
+Оставьте в профиле менеджера один активный пакет MultiVoid. До входа в лобби обновите мод у хоста и всех гостей. [Загрузки GitHub](https://github.com/XaxXax228/MultiVoid-Experimental/releases/tag/v0.9.60319).
 
 ## English
 
@@ -38,7 +40,7 @@ The standalone installers use a private copy of the game and need about 8 GiB. F
 - **Windows x64.** Запустите установщик, укажите папку с `VotV.exe` и нажмите **Install / repair**. Запускайте игру через ярлык **MultiVoid Experimental**. Для обновления, восстановления или удаления снова запустите установщик.
 - **Linux x64 — экспериментально.** Распакуйте архив и запустите `./multivoid-installer` в терминале. Выберите папку игры, Wine или Proton через `umu-run` и префикс. Подходит распакованная игра вне Steam. Запускайте **MultiVoid Experimental** из меню приложений. Для удаления выполните `./multivoid-installer --uninstall`. Если при установке задали `--profile PATH`, укажите тот же путь.
 
-Автономные установщики создают отдельную копию игры и требуют около 8 ГиБ. При первой установке загрузчик скачивается с Thunderstore. Для установки без сети передайте официальный ZIP 1.1.7 через `--loader-archive PATH`. При удалении сохраняются сейвы, инвентари гостей и пользовательские файлы. У всех участников лобби должна быть сборка **b60318**.
+Автономные установщики создают отдельную копию игры и требуют около 8 ГиБ. При первой установке загрузчик скачивается с Thunderstore. Для установки без сети передайте официальный ZIP 1.1.7 через `--loader-archive PATH`. При удалении сохраняются сейвы, инвентари гостей и пользовательские файлы. У всех участников лобби должна быть сборка **b60319**.
 
 ## Credits and licenses
 

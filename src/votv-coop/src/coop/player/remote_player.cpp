@@ -4,6 +4,8 @@
 // the footsteps, the hurt flash and the ragdoll display.
 
 #include "coop/player/remote_player.h"
+#include "coop/interactables/atv_passenger.h"
+#include "coop/interactables/atv_sync.h"
 #include "coop/config/config.h"
 #include "coop/config/config_registry.h"
 
@@ -65,8 +67,8 @@ void RemotePlayer::OnBeforeFinish(void* ctx, void* actor) {
     // defeated by a recycled address.
     self->actor_ = actor;
     self->internalIdx_ = R::InternalIndexOf(actor);
-    if (self->pendingSlot_ != players::kPeerIdUnknown)
-        players::Registry::Get().RegisterPuppet(self->pendingSlot_, self);
+    if (self->peerSlot_ != players::kPeerIdUnknown)
+        players::Registry::Get().RegisterPuppet(self->peerSlot_, self);
 }
 
 bool RemotePlayer::Spawn(const std::string& skinName, uint8_t peerSlot) {
@@ -81,8 +83,10 @@ bool RemotePlayer::Spawn(const std::string& skinName, uint8_t peerSlot) {
         return false;
     }
     // A pointer left by an earlier world never reads as this call's.
+    SetAtvVisual(AtvVisual::None);
     actor_ = nullptr;
     internalIdx_ = -1;
+    peerSlot_ = players::kPeerIdUnknown;
     ResetBurning();   // a new body owes no flame state to the one before it
     // Registry::Local() first (controller-filtered: the genuine local, not a puppet, which is also
     // a mainPlayer_C); FindObjectByClass as the fallback during the splash and pre-possession
@@ -151,21 +155,20 @@ bool RemotePlayer::Spawn(const std::string& skinName, uint8_t peerSlot) {
     // floor, where the engine's depenetration fought the per-tick SetActorLocation.
     // The actor is kept, and registered when a slot is given, inside the spawn (OnBeforeFinish), so
     // its BeginPlay sees a registered puppet.
-    pendingSlot_ = peerSlot;
+    peerSlot_ = peerSlot;
     void* const spawned = Pup::SpawnPuppet(loc, skin, animClass, &RemotePlayer::OnBeforeFinish, this);
     if (!spawned) {
         // A null result with actor_ set is a finish that failed after the callback ran: the begun
         // actor is already destroyed, and what the callback registered is undone. With actor_ unset
         // the spawn returned before the callback and nothing changed.
-        if (actor_ && pendingSlot_ != players::kPeerIdUnknown)
-            players::Registry::Get().ClearPuppet(pendingSlot_);
+        if (actor_ && peerSlot_ != players::kPeerIdUnknown)
+            players::Registry::Get().ClearPuppet(peerSlot_);
         actor_ = nullptr;
         internalIdx_ = -1;
-        pendingSlot_ = players::kPeerIdUnknown;
+        peerSlot_ = players::kPeerIdUnknown;
         UE_LOGE("RemotePlayer::Spawn: SpawnPuppet failed");
         return false;
     }
-    pendingSlot_ = players::kPeerIdUnknown;
 
     // Complete the skin (the atlas texture on both body components) after both SetSkeletalMesh
     // writes, so a later mesh swap cannot reset the override; ApplySkinToBody's mesh writes are
@@ -404,7 +407,8 @@ void RemotePlayer::Tick() {
     // Skip the engine write when nothing changed since the last push: the puppet runs no physics
     // integration (its movement and actor ticks are parked), so a frozen pose stays where it is,
     // and re-writing the same transform dozens of times a second is wasted dispatch.
-    if (dirty_) {
+    if (dirty_ || atvVisual_ != AtvVisual::None || coop::atv_passenger::VehicleForSlot(peerSlot_) ||
+        coop::atv_sync::ActorSeatedBy(peerSlot_)) {
         ApplyToEngine();
         dirty_ = false;
     }
@@ -477,7 +481,9 @@ void RemotePlayer::ReleaseHurtFlash() {
 }
 
 void RemotePlayer::Destroy() {
-    ReleaseHurtFlash();  // first: a puppet whose body already went still holds the flash's pins
+    SetAtvVisual(AtvVisual::None);
+    ReleaseHurtFlash();  // a puppet whose body already went still holds the flash's pins
+    peerSlot_ = players::kPeerIdUnknown;
     if (!actor_) return;
     ResetBurning();
     // The AnimInstance dies with the actor, so no field cleanup. The ragdoll display body is a
@@ -501,6 +507,7 @@ void RemotePlayer::Destroy() {
 void RemotePlayer::ApplySkin(const std::string& skinName) {
     if (!valid()) return;  // per-slot skin state lives in player_handshake; next Spawn reads it
     if (appliedSkin_ == skinName) return;
+    SetAtvVisual(AtvVisual::None);
     // End an active hurt flash before the swap: its saved materials belong to the old rig, and
     // restoring them after the swap would write stale slot pointers (a torn-down face MID among
     // them) onto the new mesh.
@@ -515,6 +522,22 @@ void RemotePlayer::ApplySkin(const std::string& skinName) {
         appliedSkin_ = skinName;
 }
 
+void RemotePlayer::SetAtvVisual(AtvVisual seat) {
+    if (atvVisual_ == seat) return;
+    namespace Seat = ue_wrap::atv_passenger;
+    Seat::StopAnimation(atvAnimation_);
+    if (atvVisual_ == AtvVisual::Passenger && !atvAnimationPlaying_ && valid())
+        Seat::SetDisplayCrouched(actor_, false);
+
+    atvVisual_ = seat;
+    atvAnimationPlaying_ = seat != AtvVisual::None && Seat::StartAnimation(atvAnimation_, actor_);
+    if (seat == AtvVisual::Passenger && !atvAnimationPlaying_) Seat::SetDisplayCrouched(actor_, true);
+    if (atvAnimationPlaying_) {
+        UE_LOGI("atv_passenger: stock Omega seat pose for slot %u (%s)",
+                static_cast<unsigned>(peerSlot_), seat == AtvVisual::Driver ? "driver" : "passenger");
+    }
+}
+
 void RemotePlayer::ApplyToEngine() {
     // While ragdolled the puppet is pelvis-attached to the visible flop body (its own meshes
     // hidden), so the engine syncs its transform and a SetActorLocation would fight the attachment;
@@ -523,6 +546,7 @@ void RemotePlayer::ApplyToEngine() {
     // yaw and fall through.
     switch (ragdoll_.DriveAttached(actor_, internalIdx_)) {
     case RagdollDisplay::Drive::Attached:
+        SetAtvVisual(AtvVisual::None);
         return;
     case RagdollDisplay::Drive::StoppedNow:
         bodyYaw_.Reset(curYaw_);
@@ -534,10 +558,23 @@ void RemotePlayer::ApplyToEngine() {
     // The wire carries the source's actor Z (the capsule centre, MTA's vPos shape, unaffected by BP
     // init transients), and the puppet's actor is the wire pose unchanged: both ends are
     // mainPlayer_C, so no actor-level Z or yaw offset exists.
-    E::SetActorLocation(actor_, curPos_);
-    // bodyYaw_ (the presentation), not curYaw_ (the wire truth): standing, the body holds so the
-    // head can lead.
-    E::SetActorRotation(actor_, ue_wrap::FRotator{0.f, bodyYaw_.Yaw(), 0.f});
+    ue_wrap::FVector displayPosition = curPos_;
+    ue_wrap::FRotator displayRotation{0.f, bodyYaw_.Yaw(), 0.f};
+    namespace Seat = ue_wrap::atv_passenger;
+    void* rear = coop::atv_passenger::VehicleForSlot(peerSlot_);
+    void* driver = rear ? nullptr : coop::atv_sync::ActorSeatedBy(peerSlot_);
+    SetAtvVisual(rear ? AtvVisual::Passenger : driver ? AtvVisual::Driver : AtvVisual::None);
+
+    ue_wrap::FVector seatPosition{};
+    ue_wrap::FRotator seatRotation{};
+    const bool riding = rear ? Seat::ReadRearPose(rear, seatPosition, seatRotation) :
+        driver && atvAnimationPlaying_ && Seat::ReadDriverPose(driver, seatPosition, seatRotation);
+    if (riding) {
+        displayPosition = seatPosition;
+        displayRotation = seatRotation;
+    }
+    E::SetActorLocation(actor_, displayPosition);
+    E::SetActorRotation(actor_, displayRotation);
 
     // The flashlight cone: drive the puppet's lag_fl spring arm pitch so the cone points where the
     // source looks. On a real player the actor's tick updates it from the camera; the puppet's
@@ -557,7 +594,7 @@ void RemotePlayer::ApplyToEngine() {
                 // (curYaw_ + curHeadYawDelta_) while the parent shows bodyYaw_, so the difference
                 // is shortest-arced.
                 const float flRelYaw = OffsetDegrees(
-                    bodyYaw_.Yaw(), curYaw_ + curHeadYawDelta_);
+                    displayRotation.Yaw, curYaw_ + curHeadYawDelta_);
                 if (sSetRelRotFn) {
                     ue_wrap::FRotator rot{curPitch_, flRelYaw, 0.f};
                     ue_wrap::ParamFrame f(sSetRelRotFn);
@@ -591,8 +628,8 @@ void RemotePlayer::ApplyToEngine() {
             std::sin(yawRad) * curSpeed_,
             0.f,
         };
-        const bool inAir = (curStateBits_ & coop::net::kStateBitInAir) != 0;
-        Pup::DriveCharacterMovement(actor_, vel, inAir);
+        const bool inAir = !riding && (curStateBits_ & coop::net::kStateBitInAir) != 0;
+        Pup::DriveCharacterMovement(actor_, riding ? ue_wrap::FVector{} : vel, inAir);
         // Run-loudness parity: lib_C::step's volume reads MaxWalkSpeed, which the parked puppet
         // never updates, so the native sprint knob is mirrored from the streamed speed at the
         // stride emitter's run boundary.
@@ -604,7 +641,7 @@ void RemotePlayer::ApplyToEngine() {
         // step and the skin step effects (two accumulators drift apart into doubled steps). The
         // default step's volume is the skin layer's call: a replace-mode variant mutes it to 0, and
         // lib step still runs its trace, water and friction side effects.
-        if (footsteps_.StepDue(curPos_, curSpeed_, !inAir)) {
+        if (footsteps_.StepDue(curPos_, riding ? 0.f : curSpeed_, !inAir && !riding)) {
             ue_wrap::votv_lib::CharacterStep(
                 actor_, coop::skin_effects::DefaultStepVolume(
                             actor_, coop::puppet_footsteps::Stride::kStepVolume));

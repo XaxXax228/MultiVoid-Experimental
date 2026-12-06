@@ -1,6 +1,7 @@
 // coop/player/level_visit.cpp -- see coop/player/level_visit.h.
 
 #include "coop/player/level_visit.h"
+#include "coop/interactables/atv_passenger.h"
 
 #include "coop/config/config.h"
 #include "coop/config/config_registry.h"
@@ -295,7 +296,8 @@ sg::Verdict OnLoadLevelPre(const sg::Call& call) {
     // The game's own clip is not taken seated or riding (mainGamemode_C::canBackrooms); a trip asked so is not one.
     void* on = nullptr;
     void* parent = nullptr;
-    if ((E::ReadMainPlayerSittingOn(author, on) && on) || (E::GetAttachParentActor(author, parent) && parent)) {
+    if (coop::atv_passenger::IsLocalRiding() || (E::ReadMainPlayerSittingOn(author, on) && on) ||
+        (E::GetAttachParentActor(author, parent) && parent)) {
         UE_LOGW("level_visit: a trip to %ls while the player is seated or riding is refused -- the clip never sends "
                 "one", R::ToString(level).c_str());
         ClearRefusedClipScreen();

@@ -40,6 +40,9 @@ void OnTakeover(const coop::net::AtvTakeoverPayload& p, uint8_t slot);
 // `already_seated` and `occupied`, a takeover by `seated` and `synced`. No reach, no bucket, no answer (the host
 // may cheat; it is its own authority). True when the table granted it. Called from atv_sync's Tick.
 bool JudgeLocal(coop::atv_sync::AtvEntry& e, AtvRequest req);
+bool JudgeLocalPassenger(coop::atv_sync::AtvEntry& e, bool enter);
+void ReleasePassenger(coop::atv_sync::AtvEntry& e);
+void ReconcilePassengers();
 
 // HOST: whether `slot` is the syncer a hand-back just replaced, inside the window its late block is still honest: a
 // round trip and two sends of it. AdmitBlock counts such a block `late_syncer` and the explosion request's judge

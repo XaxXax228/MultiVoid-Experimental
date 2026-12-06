@@ -1,3 +1,17 @@
+# 0.9.60319
+
+## WIP
+
+- Two players can ride one ATV. With a driver aboard, approach the stopped or slow-moving ATV and press **Use** (**E** by default) to take the rear seat. Press **Use** again to get off. The passenger dismounts automatically when the driver gets off.
+- Compatible player models use the game's Omega Kerfur seated pose for the driver and passenger. Other passenger models use a fallback pose.
+
+## В разработке
+
+- На одном квадроцикле можно ехать вдвоём. Когда водитель сидит за рулём, подойдите к остановившемуся или медленно едущему квадроциклу и нажмите **Использовать** (**E** по умолчанию), чтобы занять заднее место. Повторное нажатие или выход водителя освобождает место.
+- На совместимых моделях водитель и пассажир используют штатную позу Омега Керфура. Для других моделей пассажира предусмотрена запасная поза.
+
+All players in a lobby need **b60319** for Voices of the Void **0.9.0n**. У всех участников лобби должна быть сборка **b60319** для **0.9.0n**.
+
 # 0.9.60318
 
 ## Added

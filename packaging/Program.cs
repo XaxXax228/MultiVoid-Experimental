@@ -40,7 +40,7 @@ internal static class Program
         if (command is "--help" or "-h")
         {
             Console.WriteLine("""
-                MultiVoid Experimental Sync b60318 for Voices of the Void 0.9.0n
+                MultiVoid Experimental Sync b60319 for Voices of the Void 0.9.0n
                 --install [--game PATH] [--profile PATH] [--loader-archive ZIP]
                 Linux: [--runner wine|proton] [--runner-path PATH] [--prefix PATH] [--proton-dir PATH]
                 --launch [--profile PATH]

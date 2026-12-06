@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "ue_wrap/devices/atv_passenger.h"
+
 #include <chrono>
 
 #include "coop/element/lerp_window.h"
@@ -136,8 +138,11 @@ public:
     void* actor() const { return actor_; }
 
 private:
+    enum class AtvVisual : uint8_t { None, Passenger, Driver };
+    void SetAtvVisual(AtvVisual seat);
+
     // Spawn's before-finish callback (engine::SpawnActor): keeps the deferred actor and registers it
-    // under pendingSlot_, so the registry knows the body before its BeginPlay runs.
+    // under peerSlot_, so the registry knows the body before its BeginPlay runs.
     static void OnBeforeFinish(void* ctx, void* actor);
 
     // The head bone of the mesh that renders this peer, as the engine reports it; the two head accessors build on it.
@@ -179,7 +184,10 @@ private:
     void* actor_ = nullptr;  // the engine puppet actor, a mainPlayer_C orphan; owned by the engine
 
     // The peer slot Spawn registers the puppet under, read by OnBeforeFinish during the spawn call.
-    uint8_t pendingSlot_ = players::kPeerIdUnknown;
+    uint8_t peerSlot_ = players::kPeerIdUnknown;
+    AtvVisual atvVisual_ = AtvVisual::None;
+    bool atvAnimationPlaying_ = false;
+    ue_wrap::atv_passenger::RiderAnimation atvAnimation_;
 
     // The GUObjectArray InternalIndex of actor_, captured in Spawn's before-finish callback while the
     // puppet was known live; valid() checks IsLiveByIndex, never plain IsLive. A mass GC purge can free the puppet without

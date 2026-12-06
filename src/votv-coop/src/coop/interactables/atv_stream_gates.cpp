@@ -44,7 +44,9 @@ constexpr float kIdleMovingCmS = 1.0f;
 // explosion (reference/mtasa-blue/Server/mods/deathmatch/logic/CStaticFunctionDefinitions.cpp:5617) and the client
 // reports the blow bit back (reference/mtasa-blue/Client/mods/deathmatch/logic/CClientGame.cpp:5380); here the trap
 // is the host's state.
-void StampHostTrap(const AtvEntry& e, coop::net::AtvStatePayload& p) {
+void StampHostState(const AtvEntry& e, coop::net::AtvStatePayload& p) {
+    p.passengerSlot = e.passengerSlot;
+    for (uint8_t& reserved : p.passengerPad) reserved = 0;
     bool trap = false;
     A::ReadTrap(e.actor, trap);
     p.stateBits = static_cast<uint8_t>((p.stateBits & ~coop::net::kAtvTrap) | (trap ? coop::net::kAtvTrap : 0));

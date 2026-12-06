@@ -31,7 +31,7 @@ inline constexpr uint32_t kMagic = 0x564D5450u;
 // This file is past the 1500-line hard cap and stays there: it is the single-feature exception the
 // rule names. One wire format, whose enum, payload structs and static_asserts are read together;
 // splitting it would put a kind's number in one file and its bytes in another.
-inline constexpr uint16_t kProtocolVersion = 60318;
+inline constexpr uint16_t kProtocolVersion = 60319;
 
 // Default LAN port (overridable via multivoid.ini "net.port=").
 inline constexpr uint16_t kDefaultPort = 47621;
@@ -3424,6 +3424,8 @@ struct AtvStatePayload {
     uint8_t  stateBits;    // 1  -- bit0=isDriven, bit1=kAtvBrake, bit2=grabbed (the sender's grav hand holds it),
                            //      bit3=kAtvFromSyncer, bit4=kAtvTrap, bit5=kAtvLights, bit6=kAtvTurbo, bit7=kAtvHorn
     uint8_t  adopt;        // 1  -- 1 = host connect-snapshot (warp as is), 0 = live stream
+    uint8_t  passengerSlot;       // Host-authored rear seat (0xFF = free). Ignored on client-originated blocks.
+    uint8_t  passengerPad[3];
     // The condition block: the tires' and dirt's accumulators travel from the syncer (fuel and health are the host
     // copy's absolute, a client syncer's burn taken only under its ack, see ackSeq); a mirror's own accrual is held at
     // zero, so overwriting never races an irreversible act. Presence (tiresMask, hasSpare) is consumed
@@ -3450,7 +3452,7 @@ struct AtvStatePayload {
                                   //      of a syncer's block and on every block of its own copy. The host takes a client
                                   //      syncer's fuel and health only from a block whose ackSeq is its current stateSeq.
 };
-static_assert(sizeof(AtvStatePayload) == 152, "AtvStatePayload must be 152 bytes");
+static_assert(sizeof(AtvStatePayload) == 156, "AtvStatePayload must be 156 bytes");
 
 // stateBits bit 3: the block is the syncer's, re-sent by the host (a client syncer's pose and condition), not the
 // host's own copy. A receiver applies the pose and condition of such a block to an ATV it does not sync; the host's
@@ -3498,11 +3500,13 @@ struct AtvSetCompletePayload {
 };
 static_assert(sizeof(AtvSetCompletePayload) == 4, "AtvSetCompletePayload must be 4 bytes");
 
-// A client's sit in an ATV's driver seat, or its leaving it (AtvSeat). One seq counter per client for its sits,
+inline constexpr uint8_t kAtvDriverSeat = 0, kAtvRearSeat = 1;
+
+// A client's sit in either ATV seat, or its leaving it (AtvSeat). One seq counter per client for its sits,
 // leaves and takeovers (1..255, wrapping to 1); the host keeps no record of it and echoes it in the answer.
 struct AtvSeatPayload {
     WireKey key;       // 32 -- the ATV's Key
-    uint8_t seat;      // 1  -- 0 the driver's; 1 is reserved for a passenger seat and refused until one exists
+    uint8_t seat;      // 1  -- kAtvDriverSeat or kAtvRearSeat
     uint8_t action;    // 1  -- 1 sit, 0 leave; anything else is malformed
     uint8_t seq;       // 1
     uint8_t pad;       // 1  -- zero
@@ -3548,7 +3552,9 @@ struct AtvAnswerPayload {
     uint8_t occupantSlot;  // 1  -- the host's seat for that ATV (0xFF = free)
     uint8_t syncerSlot;    // 1  -- the host's syncer for that ATV (0 = the host)
     uint8_t reason;        // 1  -- an AtvRefusal
-    uint8_t pad[3];        // 3  -- zero
+    uint8_t seat;          // 1  -- the requested seat (kAtvDriverSeat also for takeovers)
+    uint8_t passengerSlot; // 1  -- the host's rear seat (0xFF = free)
+    uint8_t pad;           // 1  -- zero
 };
 static_assert(sizeof(AtvAnswerPayload) == 40, "AtvAnswerPayload must be 40 bytes");
 static_assert(sizeof(AtvAnswerPayload) <= 256 - 20 - 8, "AtvAnswerPayload must fit in one reliable datagram");

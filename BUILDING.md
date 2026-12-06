@@ -1,4 +1,4 @@
-# Building MultiVoid Experimental Sync b60318
+# Building MultiVoid Experimental Sync b60319
 
 The Windows x64 build produces `main.dll` for Voices of the Void 0.9.0n. The game target is in `src/votv-coop/CMakeLists.txt` and the network protocol is in `src/votv-coop/include/coop/net/protocol.h`.
 
@@ -31,7 +31,7 @@ cmake --build build --target votv-coop
 (Get-Item build/main.dll).VersionInfo.ProductVersion
 ```
 
-The version should read `0.9.0n b60318`. Installation instructions and the checksum of the distributed DLL are on the [release page](https://github.com/XaxXax228/MultiVoid-Experimental/releases/tag/v0.9.60318).
+The version should read `0.9.0n b60319`. Installation instructions and the checksum of the distributed DLL are on the [release page](https://github.com/XaxXax228/MultiVoid-Experimental/releases/tag/v0.9.60319).
 
 ## Package the release
 

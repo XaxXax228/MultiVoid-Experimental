@@ -5,6 +5,7 @@
 // table itself is the host's (atv_authority.cpp), the stream and its stamp are atv_sync.cpp's. Game thread only.
 
 #include "coop/interactables/atv_sync.h"
+#include "coop/interactables/atv_passenger.h"
 #include "coop/interactables/atv_authority.h"
 #include "coop/interactables/atv_sync_internal.h"
 #include "coop/interactables/atv_index_internal.h"
@@ -37,12 +38,6 @@ uint8_t  g_lastSeq      = 0;      // this client's one request counter (1..255, 
 // True if this peer's player is seated in `actor`, per the local engine.
 bool IsLocalOccupant(void* actor, void* localPlayer) {
     return localPlayer && A::IsDriven(actor) && A::GetOccupantPlayer(actor) == localPlayer;
-}
-
-// The next request number: one counter per client for its sits, leaves and takeovers.
-uint8_t NextSeq() {
-    g_lastSeq = g_lastSeq >= 255 ? uint8_t{1} : static_cast<uint8_t>(g_lastSeq + 1);
-    return g_lastSeq;
 }
 
 // This machine's own body against `e`, the one place the local seat and carry are written. A rising carry
@@ -96,7 +91,7 @@ void SendSeat(coop::net::Session& s, AtvEntry& e, const std::wstring& key, bool 
     coop::net::AtvSeatPayload p{};
     WireKeyFromString(key, p.key);
     p.action = sit ? 1 : 0;
-    p.seq = NextSeq();
+    p.seq = NextSeatRequestSeq();
     if (!s.SendReliable(coop::net::ReliableKind::AtvSeat, &p, sizeof(p))) return;
     e.pendingSeq = p.seq;
     e.pendingAction = sit ? AU::AtvRequest::Sit : AU::AtvRequest::Leave;
@@ -106,7 +101,7 @@ void SendSeat(coop::net::Session& s, AtvEntry& e, const std::wstring& key, bool 
 void SendTakeover(coop::net::Session& s, AtvEntry& e, const std::wstring& key) {
     coop::net::AtvTakeoverPayload p{};
     WireKeyFromString(key, p.key);
-    p.seq = NextSeq();
+    p.seq = NextSeatRequestSeq();
     if (!s.SendReliable(coop::net::ReliableKind::AtvTakeover, &p, sizeof(p))) return;
     e.pendingSeq = p.seq;
     e.pendingAction = AU::AtvRequest::Takeover;
@@ -114,6 +109,12 @@ void SendTakeover(coop::net::Session& s, AtvEntry& e, const std::wstring& key) {
 }
 
 }  // namespace
+
+// Both seat requests and takeovers share the client's counter.
+uint8_t NextSeatRequestSeq() {
+    g_lastSeq = g_lastSeq >= 255 ? uint8_t{1} : static_cast<uint8_t>(g_lastSeq + 1);
+    return g_lastSeq;
+}
 
 void ResetRequestSeq() { g_lastSeq = 0; }
 
@@ -173,6 +174,8 @@ void TickClientBody(coop::net::Session& s, AtvEntry& e, const std::wstring& key,
 }
 
 void OnAnswer(const coop::net::AtvAnswerPayload& a) {
+    if (a.seat == coop::net::kAtvRearSeat) return coop::atv_passenger::OnAnswer(a);
+    if (a.seat != coop::net::kAtvDriverSeat) return;
     const std::wstring key = StringFromWireKey(a.key);
     auto it = g_atvs.find(key);
     if (it == g_atvs.end()) {

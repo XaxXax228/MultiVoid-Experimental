@@ -33,6 +33,7 @@ struct AtvEntry {
     // ---- the host's table: what the host decided, on every peer (the host writes it by its judgement,
     // a client by the host's stamp and answers). Three concepts, never aliased: the seat, the syncer, the
     // local body's own sit and carry below. ----
+    uint8_t  passengerSlot = 0xFF; // rear seat, assigned only by the host
     uint8_t  occupantSlot = 0xFF;  // the SEATED driver's peer slot (0xFF = seat free). THE SEAT --
                                    // device_occupancy::IsOccupiedByOther reads this and denies an
                                    // E-press from it, so a grabber must never appear here.
@@ -153,6 +154,7 @@ inline constexpr uint64_t kRetryMs = 1000;
 void JudgeHostBody(void* localPlayer);
 void TickClientBody(coop::net::Session& s, AtvEntry& e, const std::wstring& key, void* localPlayer,
                     uint8_t localSlot, bool gateOpen);
+uint8_t NextSeatRequestSeq();
 void ResetRequestSeq();
 
 // atv_sync.cpp's surface for atv_runtime_mirror.cpp and atv_authority.cpp, a client receiving an announced ATV: the lane's session,
@@ -181,8 +183,8 @@ void ResolveSpawn(const std::wstring& key, const coop::net::AtvSpawnPayload& pay
 bool IsLocalGrabber(void* actor, void* localPlayer);
 
 // atv_stream_gates.cpp: the stream's per-block gates, each a function of one entry and its actor and none touching the
-// lane's map. StampHostTrap sets a block's trap bit from the host's own copy; TakeStampTrap is the client's take of
-// that bit; TakeControls applies the brake, lights, turbo and horn bits of a block this peer took from its syncer (or, on a
+// lane's map. StampHostState sets the rear seat and trap state from the host's copy; TakeStampTrap applies the
+// trap bit; TakeControls applies the brake, lights, turbo and horn bits of a block this peer took from its syncer (or, on a
 // client, from the host) to the entry's copy, each bit when it changes; NoteSyncerHealth is the host's re-arm of an
 // accepted explosion request; IdleWorthSending is the idle syncer's change gate (it updates the entry's baseline on a
 // yes). BlockControlBits is the control bits a block built from this copy carries: the copy's brake, lights and turbo,
@@ -190,7 +192,7 @@ bool IsLocalGrabber(void* actor, void* localPlayer);
 // carries the level of that client's last admitted block, which a joiner's snapshot needs). ControlsDue says the syncer's
 // next block is due now, its bits differing from the last sent; NoteControlsSent records a block that went and clears
 // the horn latch. ForgetHorn drops the memory of the horn's level when the syncer changes. Game thread.
-void StampHostTrap(const AtvEntry& e, coop::net::AtvStatePayload& p);
+void StampHostState(const AtvEntry& e, coop::net::AtvStatePayload& p);
 void TakeStampTrap(AtvEntry& e, bool stamped, bool owns);
 void TakeControls(AtvEntry& e, uint8_t stateBits);
 uint8_t BlockControlBits(AtvEntry& e, bool host);
