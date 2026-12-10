@@ -42,6 +42,7 @@
 #include "ue_wrap/engine/world_identity.h"     // the generation-stamped index
 #include "ue_wrap/core/types.h"           // FVector, FRotator, NormalizeAxis
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -155,6 +156,42 @@ bool IsLocalSyncer(const AtvEntry& e, uint8_t localSlot) {
     return e.pendingSeq != 0 && e.pendingAction != AU::AtvRequest::Leave;
 }
 
+constexpr int kMaxSteeringHalfDegrees = 120;
+
+bool IsSteeringDriver(const AtvEntry& e, uint8_t slot) {
+    return slot < coop::players::kMaxPeers && slot == e.occupantSlot && slot == e.syncerSlot;
+}
+
+int8_t SteeringForSend(const AtvEntry& e, uint8_t syncerSlot) {
+    auto& players = coop::players::Registry::Get();
+    if (syncerSlot == players.LocalPeerId() && e.localSeated && !e.localCarrying) {
+        void* driver = A::GetOccupantPlayer(e.actor);
+        float yaw = 0.f;
+        if (driver && driver == players.Local() && A::ReadHandleYaw(e.actor, yaw))
+            return static_cast<int8_t>(std::lround(2.f * std::clamp(yaw, -60.f, 60.f)));
+    }
+    return e.steeringAuthor == syncerSlot && IsSteeringDriver(e, syncerSlot) ? e.receivedSteering : int8_t{0};
+}
+
+void ReceiveSteering(AtvEntry& e, uint8_t driver, int8_t yaw) {
+    if (!IsSteeringDriver(e, driver)) return ResetSteeringVisual(e);
+    if (e.steeringAuthor != driver) ResetSteeringVisual(e);
+    e.steeringAuthor = driver;
+    e.receivedSteering = std::abs(static_cast<int>(yaw)) <= kMaxSteeringHalfDegrees ? yaw : int8_t{0};
+}
+
+void TickSteering(AtvEntry& e, uint8_t localSlot, uint64_t nowMs) {
+    if (!IsSteeringDriver(e, e.steeringAuthor) || e.steeringAuthor == localSlot || e.localSeated || e.localCarrying)
+        return ResetSteeringVisual(e);
+    const float target = static_cast<float>(e.receivedSteering) * .5f;
+    const auto dt = e.steeringUpdatedMs ? nowMs - e.steeringUpdatedMs : kDriveSendMs;
+    e.steeringUpdatedMs = nowMs;
+    const float blend = std::min(static_cast<float>(dt) * .018f, 1.f);
+    e.displayedSteering += blend * (target - e.displayedSteering);
+    if (std::abs(target - e.displayedSteering) < .1f) e.displayedSteering = target;
+    A::ApplyHandlebarVisual(e.actor, e.handlebar, e.displayedSteering);
+}
+
 // An AtvStatePayload from a live read; false if the transform read fails. `grabbed` marks the
 // sender's grav hand as holding it (bit 2); `occupantSlot` and `syncerSlot` are the table's values,
 // the stamp a host block carries. The control bits are the entry's (BlockControlBits): the host's block of an ATV a client
@@ -177,6 +214,7 @@ bool ReadPayload(AtvEntry& e, const std::wstring& key, uint8_t occupantSlot, uin
     p.angVelX = ang.X; p.angVelY = ang.Y; p.angVelZ = ang.Z;
     p.occupantSlot = occupantSlot;
     p.syncerSlot   = syncerSlot;
+    p.steeringHalfDegrees = SteeringForSend(e, syncerSlot);
     uint8_t sb = BlockControlBits(e, host && syncerSlot != 0);
     if (A::IsDriven(actor)) sb |= 0x1;
     if (grabbed)            sb |= 0x4;
@@ -329,6 +367,7 @@ void OnReliable(const coop::net::AtvStatePayload& payload, uint8_t senderPeerSlo
         // masked: the re-send carries the syncer's brake, lights and turbo and the host's own mark (bit 3) and trap
         // (bit 4).
         if (!AU::AdmitBlock(e, payload, senderPeerSlot, NowMs())) return;
+        ReceiveSteering(e, senderPeerSlot, payload.steeringHalfDegrees);
         coop::atv_corrector::ApplyCorrection(e, payload, /*snap*/ false);
         coop::atv_condition_sync::ApplyPayload(e, payload, /*fromHost*/ false);
         TakeControls(e, payload.stateBits);
@@ -341,6 +380,7 @@ void OnReliable(const coop::net::AtvStatePayload& payload, uint8_t senderPeerSlo
         out.ackSeq = coop::atv_host_sync::CurrentStateSeq(key);
         out.syncerSlot = e.syncerSlot;
         out.occupantSlot = e.occupantSlot;
+        out.steeringHalfDegrees = e.receivedSteering;
         out.stateBits =
             static_cast<uint8_t>((payload.stateBits & coop::net::kAtvControlBits) | coop::net::kAtvFromSyncer);
         StampHostState(e, out);
@@ -375,6 +415,7 @@ void OnReliable(const coop::net::AtvStatePayload& payload, uint8_t senderPeerSlo
     const bool place = (payload.stateBits & coop::net::kAtvFromSyncer) != 0 || e.syncerSlot == 0 ||
                        payload.adopt != 0;
     if (!place) return;
+    if (senderPeerSlot == 0) ReceiveSteering(e, payload.syncerSlot, payload.steeringHalfDegrees);
     if ((payload.stateBits & coop::net::kAtvFromSyncer) != 0) ++g_appliedFromSyncer;
     if (payload.adopt != 0) { ++g_snapshotReached; e.snapshotReached = true; }
     coop::atv_corrector::ApplyCorrection(e, payload, /*snap*/ payload.adopt != 0);
@@ -402,6 +443,7 @@ AtvEntry* FindEntryMutable(const std::wstring& key) {
 }
 
 void AdoptClientMirror(const std::wstring& key, void* actor) {
+    if (auto old = g_atvs.find(key); old != g_atvs.end()) ResetSteeringVisual(old->second);
     AtvEntry e{};
     e.actor = actor;
     e.idx = R::InternalIndexOf(actor);
@@ -413,7 +455,18 @@ void AdoptClientMirror(const std::wstring& key, void* actor) {
 
 void EraseEntry(const std::wstring& key) {
     coop::atv_host_sync::NoteAtvGone(key);   // its open requests can never be answered
-    g_atvs.erase(key);
+    if (auto it = g_atvs.find(key); it != g_atvs.end()) {
+        ResetSteeringVisual(it->second);
+        g_atvs.erase(it);
+    }
+}
+
+void ResetSteeringVisual(AtvEntry& e) {
+    A::RestoreHandlebarVisual(e.handlebar);
+    e.steeringUpdatedMs = 0;
+    e.displayedSteering = 0.f;
+    e.receivedSteering = 0;
+    e.steeringAuthor = 0xFF;
 }
 
 namespace {
@@ -613,6 +666,7 @@ void Tick() {
         // SetCenterOfMass runs unconditionally per tick, and the wheel torque and battery terms are already
         // single-peer by the game's own isDriven gates).
         const bool syncs = IsLocalSyncer(e, localSlot);
+        TickSteering(e, localSlot, nowMs);
         if (syncs) {
             if (ownedN < coop::atv_hit_guard::kMaxOwned) {
                 owned[ownedN++] = e.actor;
@@ -687,12 +741,12 @@ void OnDisconnect() {
     coop::atv_hit_guard::SetActive(false);
     coop::atv_hit_guard::PublishOwned(nullptr, 0);
     for (auto& kv : g_atvs) {
+        ResetSteeringVisual(kv.second);
         const bool live = R::IsLiveByIndex(kv.second.actor, kv.second.idx);
         if (kv.second.isClientSpawnedMirror) {
             if (live) A::DestroyMirror(kv.second.actor);   // a mirror this lane spawned is a coop artifact
         }
-        // Nothing to restore: the lane disables neither tick nor physics, so a session leaves every
-        // save ATV as it found it.
+        // The lane disables neither tick nor physics on save-placed ATVs.
     }
     const size_t n = g_atvs.size();
     g_atvs.clear();

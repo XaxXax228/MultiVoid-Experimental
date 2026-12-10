@@ -10,6 +10,7 @@
 #include "ue_wrap/devices/atv.h"
 #include "ue_wrap/engine/engine.h"
 #include "ue_wrap/engine/engine_attach.h"
+#include "ue_wrap/engine/engine_bones.h"
 #include "ue_wrap/engine/engine_mainplayer.h"
 #include "ue_wrap/engine/engine_component.h"
 
@@ -24,8 +25,9 @@ namespace R = ue_wrap::reflection;
 constexpr float kRearOffsetCm = -84.f; // stock rear axle is at X=-70, the driver's centre at X=-25
 constexpr float kSeatHeightCm = 90.f;  // stock player's capsule centre on the rig
 constexpr float kReachCm = 250.f;
+constexpr float kSeatBlendSeconds = .15f;
 
-FVector OffsetSeat(const FVector& origin, const FRotator& rotation) {
+FVector SeatPoint(const FVector& origin, const FRotator& rotation, float forwardCm, float upCm) {
     constexpr float deg = 0.01745329252f;
     const float p = rotation.Pitch * deg, y = rotation.Yaw * deg, r = rotation.Roll * deg;
     const float cp = std::cos(p), sp = std::sin(p);
@@ -34,10 +36,16 @@ FVector OffsetSeat(const FVector& origin, const FRotator& rotation) {
     const FVector forward{cp * cy, cp * sy, sp};
     const FVector up{-sr * sy - cr * sp * cy, sr * cy - cr * sp * sy, cr * cp};
     return {
-        origin.X + kRearOffsetCm * forward.X + kSeatHeightCm * up.X,
-        origin.Y + kRearOffsetCm * forward.Y + kSeatHeightCm * up.Y,
-        origin.Z + kRearOffsetCm * forward.Z + kSeatHeightCm * up.Z,
+        origin.X + forwardCm * forward.X + upCm * up.X,
+        origin.Y + forwardCm * forward.Y + upCm * up.Y,
+        origin.Z + forwardCm * forward.Z + upCm * up.Z,
     };
+}
+
+bool SetMeshLocation(void* mesh, const wchar_t* function, const FVector& location) {
+    ParamFrame frame(R::FindDispatchFunctionCached(R::ClassOf(mesh), function));
+    return frame.valid() && frame.Set<FVector>(L"NewLocation", location) &&
+           frame.Set<bool>(L"bSweep", false) && frame.Set<bool>(L"bTeleport", true) && Call(mesh, frame);
 }
 
 void* ObjectProperty(void* object, const wchar_t* name) {
@@ -114,7 +122,7 @@ void* StartSeatMontage(void* mesh, void* clip, const R::FName& slot, RiderAnimat
     ParamFrame play(R::FindFunction(animClass, L"PlaySlotAnimationAsDynamicMontage"));
     if (!play.valid() || !play.Set<void*>(L"Asset", clip) ||
         !play.Set<R::FName>(L"SlotNodeName", slot) ||
-        !play.Set<float>(L"BlendInTime", .15f) ||
+        !play.Set<float>(L"BlendInTime", kSeatBlendSeconds) ||
         !play.Set<float>(L"BlendOutTime", .15f) ||
         !play.Set<float>(L"InPlayRate", 1.f) ||
         !play.Set<int32_t>(L"LoopCount", 1000000) ||
@@ -145,7 +153,7 @@ void* OmegaSeatClip() {
 bool ReadRearPose(void* vehicle, FVector& position, FRotator& rotation) {
     FVector origin{};
     if (!atv::GetRootTransform(vehicle, origin, rotation)) return false;
-    position = OffsetSeat(origin, rotation);
+    position = SeatPoint(origin, rotation, kRearOffsetCm, kSeatHeightCm);
     return true;
 }
 
@@ -238,22 +246,69 @@ bool StartAnimation(RiderAnimation& animation, void* pawn) {
     if (slot.ComparisonIndex == 0) return false;
     void* visible = puppet::GetMeshPlayerVisibleComponent(pawn);
     void* body = puppet::GetNativeBodyMeshComponent(pawn);
-    const bool pose = visible && StartSeatMontage(visible, clip, slot, animation.layers[0]);
-    const bool nativePose = body && body != visible && StartSeatMontage(body, clip, slot, animation.layers[1]);
-    return pose || nativePose;
+    if (!body || !visible) return false;
+    if (!StartSeatMontage(visible, clip, slot, animation.layers[0])) return false;
+    if (body != visible && !StartSeatMontage(body, clip, slot, animation.layers[1])) {
+        StopAnimation(animation);
+        return false;
+    }
+    // Both meshes contribute to one puppet. The visible mesh is attached to the native body.
+    animation.body.Set(body);
+    animation.visible.Set(visible);
+    animation.originalLocation = E::GetComponentRelativeLocation(body);
+    animation.started = std::chrono::steady_clock::now();
+    return true;
+}
+
+bool AlignAnimation(RiderAnimation& animation, void* vehicle, bool rearSeat) {
+    void* body = animation.body.Get();
+    void* visible = animation.visible.Get();
+    if (!body || !visible || !animation.layers[0].montage.Get() ||
+        (body != visible && !animation.layers[1].montage.Get())) return false;
+    if (animation.aligned) return true;
+    const auto elapsed = std::chrono::steady_clock::now() - animation.started;
+    // Sample after the blend and its subsequent skeletal updates. The child refreshes bones
+    // even off screen, so alignment does not depend on the observer already looking at the ATV.
+    if (elapsed < std::chrono::milliseconds(300)) return true;
+
+    FVector origin{}, mesh{}, pelvis{};
+    FRotator rotation{};
+    if (!atv::GetRootTransform(vehicle, origin, rotation) || !E::TryGetComponentLocation(body, mesh) ||
+        !E::GetBoneWorldLocationByName(visible, L"pelvis", pelvis)) return false;
+
+    // The seat pose raises the pelvis roughly 189 cm above the mesh origin. A short offset
+    // means the seating pose has yet to evaluate or the socket lookup returned the mesh origin.
+    const FVector hipOffset{pelvis.X - mesh.X, pelvis.Y - mesh.Y, pelvis.Z - mesh.Z};
+    if (hipOffset.X * hipOffset.X + hipOffset.Y * hipOffset.Y + hipOffset.Z * hipOffset.Z < 180.f * 180.f)
+        return elapsed < std::chrono::milliseconds(900);
+
+    // The front saddle is 69.4 cm above the newAtv_body origin and the rear rack bars are at 60.2.
+    // In the stock pose the pelvis sits 8 cm behind and 20 cm above the model's contact patch.
+    const float contactX = rearSeat ? kRearOffsetCm : -25.f;
+    const float contactZ = rearSeat ? 60.2f : 69.4f;
+    const FVector target = SeatPoint(origin, rotation, contactX - 8.f, contactZ + 20.f);
+    const FVector corrected{target.X - hipOffset.X, target.Y - hipOffset.Y, target.Z - hipOffset.Z};
+    // A world-location write computes a relative offset once. The puppet root already follows
+    // the ATV, so the body and its child retain this correction while the vehicle turns and tilts.
+    animation.aligned = SetMeshLocation(body, L"K2_SetWorldLocation", corrected);
+    return animation.aligned;
 }
 
 void StopAnimation(RiderAnimation& animation) {
+    StopDriverGrips(animation.grips);
     for (auto& layer : animation.layers) {
         void* instance = layer.instance.Get();
         void* montage = layer.montage.Get();
         if (instance && montage) {
             ParamFrame stop(R::FindFunction(R::FindClass(L"AnimInstance"), L"Montage_Stop"));
-            if (stop.valid() && stop.Set<float>(L"InBlendOutTime", .15f) &&
+            // End the pose with its visual offset so a dismount cannot briefly float backwards.
+            if (stop.valid() && stop.Set<float>(L"InBlendOutTime", 0.f) &&
                 stop.Set<void*>(L"Montage", montage)) Call(instance, stop);
         }
-        layer = {};
     }
+    if (void* body = animation.body.Get(); body && animation.aligned)
+        SetMeshLocation(body, L"K2_SetRelativeLocation", animation.originalLocation);
+    animation = {};
 }
 
 bool ReadDriverPose(void* vehicle, FVector& position, FRotator& rotation) {

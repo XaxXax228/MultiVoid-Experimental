@@ -26,6 +26,20 @@ local function point(origin, direction, length, height)
         Z=origin.Z+height }
 end
 
+local function gripDistance(quad, body, wristName, lateral)
+    local bar = quad.cq_handle
+    local wrist = FName(wristName)
+    if not valid(bar) or not valid(body) or not body:DoesSocketExist(wrist) then return -1 end
+    local origin = bar:K2_GetComponentLocation()
+    local forward, right, up = bar:GetForwardVector(), bar:GetRightVector(), bar:GetUpVector()
+    local target = {
+        X = origin.X - 7.1*forward.X + lateral*right.X + 12.6*up.X,
+        Y = origin.Y - 7.1*forward.Y + lateral*right.Y + 12.6*up.Y,
+        Z = origin.Z - 7.1*forward.Z + lateral*right.Z + 12.6*up.Z,
+    }
+    return distance(body:GetSocketLocation(wrist), target)
+end
+
 local rideStart
 local function action(stage)
     local gm = helpers.GetGameModeBase()
@@ -85,17 +99,32 @@ local function action(stage)
             if gapToRear < mirrorGap then mirrorGap, mirror = gapToRear, other end
         end
     end
-    local montage = 0
+    local montage, pelvisForward, pelvisHeight = 0, -999, -999
     if valid(mirror) and valid(mirror.mesh_playerVisible) then
-        local anim = mirror.mesh_playerVisible:GetAnimInstance()
+        local mesh = mirror.mesh_playerVisible
+        local anim = mesh:GetAnimInstance()
         if valid(anim) and valid(anim:GetCurrentActiveMontage()) then montage = 1 end
+        local pelvis = FName("pelvis")
+        if montage == 1 and mesh:DoesSocketExist(pelvis) then
+            local hip = mesh:GetSocketLocation(pelvis)
+            local up = quad:GetActorUpVector()
+            local dx, dy, dz = hip.X-origin.X, hip.Y-origin.Y, hip.Z-origin.Z
+            pelvisForward = dx*heading.X + dy*heading.Y + dz*heading.Z
+            pelvisHeight = dx*up.X + dy*up.Y + dz*up.Z
+        end
     end
     local controller = helpers.GetPlayerController()
     local camera = valid(controller) and controller.PlayerCameraManager
     local pitch = valid(camera) and camera:GetCameraRotation().Pitch or -999
-    report(stage, string.format("driving=%d seated=%d gap=%.1f moved=%.1f forward=%.1f collision=%d puppet=%.1f pitch=%.1f montage=%d movement=%d",
+    local leftGrip, rightGrip = -1, -1
+    if valid(mirror) and montage == 1 then
+        leftGrip = gripDistance(quad, mirror.Mesh, "hand_L", -35.3)
+        rightGrip = gripDistance(quad, mirror.Mesh, "hand_R", 35.3)
+    end
+    report(stage, string.format("driving=%d seated=%d gap=%.1f moved=%.1f forward=%.1f collision=%d puppet=%.1f pitch=%.1f montage=%d movement=%d pelvis_forward=%.1f pelvis_height=%.1f left_grip=%.1f right_grip=%.1f",
         driving and 1 or 0, seated and 1 or 0, gap, moved, offset,
-        collides and 1 or 0, mirrorGap, pitch, montage, walkingTick and 1 or 0))
+        collides and 1 or 0, mirrorGap, pitch, montage, walkingTick and 1 or 0,
+        pelvisForward, pelvisHeight, leftGrip, rightGrip))
     return true
 end
 

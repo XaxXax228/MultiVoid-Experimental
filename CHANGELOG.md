@@ -1,3 +1,19 @@
+# 0.9.60320
+
+## ATV
+
+- The other player now sits at the height of the driver's saddle or rear rack. The normal standing pose returns after dismount.
+- The other player can see the handlebars turn as the driver steers.
+- For supported models, the driver's hands follow the handlebars in the pose seen by the other player.
+- Both players need b60320 for Voices of the Void 0.9.0n.
+
+## Квадроцикл
+
+- На экране напарника водитель сидит на переднем сиденье, пассажир — на заднем багажнике. После выхода возвращается обычная поза.
+- Напарник видит, как водитель поворачивает руль.
+- На совместимых моделях кисти водителя следуют за рулём на экране напарника.
+- Хосту и всем гостям нужен мод b60320 для Voices of the Void 0.9.0n.
+
 # 0.9.60319
 
 ## WIP

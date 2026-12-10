@@ -575,6 +575,15 @@ void RemotePlayer::ApplyToEngine() {
     }
     E::SetActorLocation(actor_, displayPosition);
     E::SetActorRotation(actor_, displayRotation);
+    if (atvAnimationPlaying_ && (!riding || !Seat::AlignAnimation(atvAnimation_, rear ? rear : driver, rear != nullptr))) {
+        Seat::StopAnimation(atvAnimation_);
+        atvAnimationPlaying_ = false;
+        if (rear) Seat::SetDisplayCrouched(actor_, true);
+    }
+    if (driver && atvAnimationPlaying_ && atvAnimation_.aligned) {
+        Seat::UpdateDriverGrips(atvAnimation_.grips, actor_, driver,
+                                atvAnimation_.body.Get(), atvAnimation_.visible.Get());
+    }
 
     // The flashlight cone: drive the puppet's lag_fl spring arm pitch so the cone points where the
     // source looks. On a real player the actor's tick updates it from the camera; the puppet's

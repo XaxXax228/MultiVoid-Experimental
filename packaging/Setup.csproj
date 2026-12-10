@@ -14,7 +14,7 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
     <DebugType>none</DebugType>
-    <Version>0.9.60319</Version>
+    <Version>0.9.60320</Version>
     <Product>MultiVoid Experimental</Product>
     <AssemblyName>MultiVoid-Experimental-Setup</AssemblyName>
   </PropertyGroup>

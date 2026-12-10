@@ -55,6 +55,16 @@ void* GetOccupantPlayer(void* atv);
 // isDriven -- TRUE while a player is seated (the master "occupied" flag).
 bool IsDriven(void* atv);
 
+bool ReadHandleYaw(void* atv, float& yaw);
+
+// Render the mirror's handlebar independently of the Blueprint's steering and wheel physics.
+struct HandlebarVisual {
+    CachedObjRef component;
+    FRotator restingRotation{};
+};
+void ApplyHandlebarVisual(void* atv, HandlebarVisual& visual, float yaw);
+void RestoreHandlebarVisual(HandlebarVisual& visual);
+
 // Display state (cheap field reads, resolved by name). 0 or false on failure.
 float GetFuel(void* atv);    // fuel, 0..100
 float GetHealth(void* atv);  // health, 0..100

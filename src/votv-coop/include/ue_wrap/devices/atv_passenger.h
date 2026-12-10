@@ -2,6 +2,9 @@
 
 #include "ue_wrap/core/cached_obj_ref.h"
 #include "ue_wrap/core/types.h"
+#include "ue_wrap/devices/atv_driver_grips.h"
+
+#include <chrono>
 
 namespace ue_wrap::atv_passenger {
 
@@ -30,9 +33,16 @@ struct RiderAnimation {
         CachedObjRef instance;
         CachedObjRef montage;
     } layers[2];
+    CachedObjRef body;
+    CachedObjRef visible;
+    FVector originalLocation{};
+    std::chrono::steady_clock::time_point started{};
+    bool aligned = false;
+    DriverGrips grips;
 };
 
 bool StartAnimation(RiderAnimation& animation, void* puppet);
+bool AlignAnimation(RiderAnimation& animation, void* vehicle, bool rearSeat);
 void StopAnimation(RiderAnimation& animation);
 bool ReadDriverPose(void* vehicle, FVector& position, FRotator& rotation);
 

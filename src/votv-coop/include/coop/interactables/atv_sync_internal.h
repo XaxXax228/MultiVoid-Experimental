@@ -12,6 +12,7 @@
 #include "coop/interactables/atv_authority.h"  // AtvRequest
 #include "coop/net/intent_bucket.h"
 #include "ue_wrap/core/types.h"
+#include "ue_wrap/devices/atv.h"
 #include "ue_wrap/devices/atv_condition.h"
 
 #include <atomic>
@@ -69,6 +70,11 @@ struct AtvEntry {
     uint8_t  sentControlBits = 0;
     bool     hornHeld     = false;
     bool     hornLatch    = false;
+    ue_wrap::atv::HandlebarVisual handlebar;
+    uint64_t steeringUpdatedMs = 0;
+    float    displayedSteering = 0.f;
+    int8_t   receivedSteering = 0;
+    uint8_t  steeringAuthor = 0xFF;
     // Host: this ATV's syncer reported its explosion and the host has accepted the request; no second one is taken
     // until the game's rule re-arms it: the slot that blew it (`blownBy`) reports health at 0 or above; any other
     // syncer, whose copy may be stale, must show a rise from below 0 inside ITS stream (`lastSyncerHealth` is that
@@ -181,6 +187,7 @@ void ResolveSpawn(const std::wstring& key, const coop::net::AtvSpawnPayload& pay
 // spawns, never a world ATV): the one carry read the lane's Tick and the host's takeover test share. False for a null
 // player or actor. Game thread.
 bool IsLocalGrabber(void* actor, void* localPlayer);
+void ResetSteeringVisual(AtvEntry& e);
 
 // atv_stream_gates.cpp: the stream's per-block gates, each a function of one entry and its actor and none touching the
 // lane's map. StampHostState sets the rear seat and trap state from the host's copy; TakeStampTrap applies the

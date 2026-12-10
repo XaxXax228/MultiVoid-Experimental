@@ -193,6 +193,7 @@ size_t HubPassComplete(void*, bool isFull, uint32_t worldGen) {
         // host's re-spawn of a recurring key (a save-placed one) heals it: a flicker, not a ghost.
         if (isHost && thisWorld && row.world == thisWorld) SendAtvDestroy(it->first);
         coop::atv_host_sync::NoteAtvGone(it->first);   // its open requests can never be answered
+        ResetSteeringVisual(it->second);
         it = g_atvs.erase(it);
     }
     // Update or add. A wire key can outlive its actor (a save-placed key is deterministic and a
@@ -207,6 +208,7 @@ size_t HubPassComplete(void*, bool isFull, uint32_t worldGen) {
         if (gained && isHost && !KeyNamesAnAtv(f.key, "host")) continue;
         AtvEntry& e = gained ? g_atvs[f.key] : row->second;
         if (e.actor && e.actor != f.obj) {
+            ResetSteeringVisual(e);
             coop::atv_authority::ClearTable(e);
             coop::atv_authority::ResetRequests(e);
             e.haveLastSync = false; e.lastIdleSendMs = 0; e.lastPktMs = 0;
@@ -247,6 +249,7 @@ void RegisterWithScanHub() {
 // The receiver files the world's own copy of an announced ATV the way the hub files it, with one difference
 // the hub never makes: the row is not a mirror this lane spawned, so a disconnect leaves the actor standing.
 void AdoptNative(const std::wstring& key, void* actor) {
+    if (auto old = g_atvs.find(key); old != g_atvs.end()) ResetSteeringVisual(old->second);
     AtvEntry e{};
     e.actor = actor;
     e.idx   = R::InternalIndexOf(actor);

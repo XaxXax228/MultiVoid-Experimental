@@ -7,14 +7,14 @@ namespace MultiVoidSetup;
 internal static class ReleaseInfo
 {
     internal const string Name = "MultiVoid_Experimental";
-    internal const string Version = "0.9.60319";
-    internal const string Build = "b60319";
+    internal const string Version = "0.9.60320";
+    internal const string Build = "b60320";
     internal const string Bin = "Game/VotV/Binaries/Win64";
     internal const string Shipping = "VotV/Binaries/Win64/VotV-Win64-Shipping.exe";
     internal const string Pak = "VotV/Content/Paks/VotV-WindowsNoEditor.pak";
     internal const string Mod = "Shim/mod/multivoid_experimental";
     internal const string ModDll = Mod + "/dlls/main.dll";
-    internal const string ModHash = "62985A1728090AA52F6B0B48A1737D739B456DFADD918FB3DEB9A814B6C25AEB";
+    internal const string ModHash = "4504C94F5A7F2066308162EF29A4AFF739C6EE71571AA368E1E6DFD912E33A02";
     internal const string GameHash = "AD478218EC5513CC4C1682937DB3214CBF2694D1DCD0583EB423447C049DD3AE";
     internal const string PakHash = "EB95DEC3F2E5BB80941A4E080C8B8E72BACD5CF8FF4D5848E64F7E4D2F6D7B1E";
     internal const string LoaderUrl = "https://thunderstore.io/package/download/Thunderstore/unreal_shimloader/1.1.7/";

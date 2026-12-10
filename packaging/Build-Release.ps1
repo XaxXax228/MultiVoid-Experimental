@@ -15,15 +15,15 @@ $gamePath = (Resolve-Path -LiteralPath $Game).Path
 $out = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force -Path $BuildDirectory, $out | Out-Null
 $work = (Resolve-Path -LiteralPath $BuildDirectory).Path
-$package = 'MultiVoid_Experimental_Sync-0.9.60319'
+$package = 'MultiVoid_Experimental_Sync-0.9.60320'
 $packageZip = Join-Path $out "$package.zip"
 $stamp = [regex]::Match([IO.File]::ReadAllText((Join-Path $source 'ReleaseInfo.cs')), 'ModHash\s*=\s*"([A-F0-9]{64})"')
-if (!$stamp.Success) { throw 'Set ReleaseInfo.ModHash to the SHA-256 of the verified b60319 DLL.' }
+if (!$stamp.Success) { throw 'Set ReleaseInfo.ModHash to the SHA-256 of the verified b60320 DLL.' }
 $expected = $stamp.Groups[1].Value
 $dllPath = (Resolve-Path -LiteralPath $Dll).Path
 if ((Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash -cne $expected -or
-    (Get-Item -LiteralPath $dllPath).VersionInfo.ProductVersion -cne '0.9.0n b60319') {
-    throw 'The verified b60319 DLL is missing or changed.'
+    (Get-Item -LiteralPath $dllPath).VersionInfo.ProductVersion -cne '0.9.0n b60320') {
+    throw 'The verified b60320 DLL is missing or changed.'
 }
 
 if ($Part -ne 'installers') {
@@ -49,9 +49,9 @@ if ($Part -ne 'installers') {
     Copy-Item -LiteralPath (Join-Path $source 'README.md'),(Join-Path $source 'CHANGELOG.md') -Destination $stage
     $manifest = [ordered]@{
         name = 'MultiVoid_Experimental_Sync'
-        version_number = '0.9.60319'
+        version_number = '0.9.60320'
         website_url = $ForkUrl
-        description = 'Unofficial co-op for Voices of the Void 0.9.0n. b60319 adds a two-player ATV and seated animations (WIP). Original MultiVoid by Pelmentor.'
+        description = 'Unofficial co-op for Voices of the Void 0.9.0n. b60320 improves two-player ATV seating. Original MultiVoid by Pelmentor.'
         dependencies = @('Thunderstore-unreal_shimloader-1.1.7')
     }
     [IO.File]::WriteAllText("$stage/manifest.json", ($manifest | ConvertTo-Json))
@@ -69,7 +69,7 @@ try {
     $stream = $entry.Open()
     try {
         if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) -cne $expected) {
-            throw 'The release ZIP has a different DLL from the verified b60319 build.'
+            throw 'The release ZIP has a different DLL from the verified b60320 build.'
         }
     } finally { $stream.Dispose() }
 } finally { $payloadCheck.Dispose() }

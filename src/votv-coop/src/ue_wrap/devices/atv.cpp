@@ -12,10 +12,12 @@
 #include "ue_wrap/core/component_calls.h"  // CallParamlessNamed -- the ATV's own parameterless functions
 #include "ue_wrap/core/fname_utils.h"  // StringToFName -- SpawnMirror's key
 #include "ue_wrap/engine/engine.h"
+#include "ue_wrap/engine/engine_attach.h"
 #include "ue_wrap/engine/engine_component.h"
 #include "ue_wrap/core/log.h"
 #include "ue_wrap/core/object_index.h"
 #include "ue_wrap/core/reflection.h"
+#include "ue_wrap/core/sdk_profile.h"
 #include "ue_wrap/core/types.h"     // FTransform (SpawnMirror)
 
 #include <atomic>
@@ -201,6 +203,94 @@ void* GetOccupantPlayer(void* atv) {
 bool IsDriven(void* atv) {
     if (!atv || g_isDrivenOff < 0) return false;
     return *reinterpret_cast<const bool*>(reinterpret_cast<const char*>(atv) + g_isDrivenOff);
+}
+
+namespace {
+
+void* AtvComponent(void* atv, R::InstanceOffset& field) {
+    const auto offset = field.Of(atv);
+    if (offset < 0) return nullptr;
+    void* component = *reinterpret_cast<void**>(static_cast<uint8_t*>(atv) + offset);
+    return R::IsLive(component) ? component : nullptr;
+}
+
+bool ReadAxisRotation(void* atv, FRotator& out) {
+    static R::InstanceOffset axisField{L"handleAxis"};
+    void* axis = AtvComponent(atv, axisField);
+    if (!axis) return false;
+    out = *reinterpret_cast<FRotator*>(static_cast<uint8_t*>(axis) + profile::off::USceneComponent_RelativeRotation);
+    return std::isfinite(out.Pitch) && std::isfinite(out.Yaw) && std::isfinite(out.Roll);
+}
+
+FRotator RelativeRotation(void* component) {
+    return *reinterpret_cast<FRotator*>(static_cast<uint8_t*>(component) + profile::off::USceneComponent_RelativeRotation);
+}
+
+bool SetHandleRotation(void* component, const FRotator& rotation) {
+    ParamFrame set(R::FindDispatchFunctionCached(R::ClassOf(component), L"K2_SetRelativeRotation"));
+    return set.valid() && set.Set<FRotator>(L"NewRotation", rotation) &&
+           set.Set<bool>(L"bSweep", false) && set.Set<bool>(L"bTeleport", true) && Call(component, set);
+}
+
+struct Quat { float x, y, z, w; };
+
+Quat ToQuat(FRotator rot) {
+    Quat q{};
+    engine::RotatorToQuat(rot.Pitch, rot.Yaw, rot.Roll, q.x, q.y, q.z, q.w);
+    return q;
+}
+
+Quat Multiply(const Quat& a, const Quat& b) {
+    return {
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z,
+    };
+}
+
+}  // namespace
+
+bool ReadHandleYaw(void* atv, float& yaw) {
+    FRotator axis{};
+    if (!ReadAxisRotation(atv, axis)) return false;
+    yaw = NormalizeAxis(axis.Yaw);
+    return true;
+}
+
+void ApplyHandlebarVisual(void* atv, HandlebarVisual& visual, float yaw) {
+    static R::InstanceOffset handleField{L"cq_handle"};
+    void* handle = AtvComponent(atv, handleField);
+    FRotator axis{};
+    // Stock cq_handle is a non-colliding child component. Never rotate handleAxis itself or a
+    // modified handle component used for collision.
+    if (!handle || engine::GetComponentCollisionEnabled(handle) != 0 || !ReadAxisRotation(atv, axis)) {
+        RestoreHandlebarVisual(visual);
+        return;
+    }
+    if (!visual.component.Is(handle)) {
+        RestoreHandlebarVisual(visual);
+        visual.component.Set(handle);
+        visual.restingRotation = RelativeRotation(handle);
+    }
+
+    // Relative yaw about the pitched handle's own Z is not chassis-relative steering. Compute
+    // the child rotation which cancels the observed axis pose and reinstates the driver's yaw.
+    const Quat original = ToQuat(axis);
+    axis.Yaw = yaw;
+    const Quat correction = Multiply({-original.x, -original.y, -original.z, original.w}, ToQuat(axis));
+    const Quat child = Multiply(correction, ToQuat(visual.restingRotation));
+    const FRotator rotation = engine::QuatToRotator(child.x, child.y, child.z, child.w);
+    const FRotator current = RelativeRotation(handle);
+    if (std::abs(NormalizeAxis(rotation.Pitch - current.Pitch)) > .05f ||
+        std::abs(NormalizeAxis(rotation.Yaw - current.Yaw)) > .05f ||
+        std::abs(NormalizeAxis(rotation.Roll - current.Roll)) > .05f) SetHandleRotation(handle, rotation);
+}
+
+void RestoreHandlebarVisual(HandlebarVisual& visual) {
+    if (void* handle = visual.component.Get(); handle && engine::GetComponentCollisionEnabled(handle) == 0)
+        SetHandleRotation(handle, visual.restingRotation);
+    visual = {};
 }
 
 float GetFuel(void* atv) {
